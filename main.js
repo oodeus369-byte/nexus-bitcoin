@@ -210,10 +210,10 @@ var require_style = __commonJS({
 });
 
 // src/main.js
-var { Plugin, Modal, Notice, requestUrl } = require("obsidian");
+var { Plugin, ItemView, Modal, Notice, requestUrl } = require("obsidian");
 var core = require_core();
 var CSS = require_style();
-var CARD_ID = "nxbtc-card";
+var VIEW_TYPE = "nexus-bitcoin-view";
 var BitcoinModal = class extends Modal {
   constructor(app, plugin) {
     super(app);
@@ -222,9 +222,9 @@ var BitcoinModal = class extends Modal {
   onOpen() {
     const el = this.contentEl;
     const d = this.plugin.dados;
-    el.createEl("h2", { text: "Bitcoin \u2014 configura\xE7\xE3o" });
+    el.createEl("h2", { text: "Adicionar saldo em Bitcoin" });
     el.createEl("p", {
-      text: "Saldo em BTC, moeda preferida e etiqueta do painel dentro do Nexus Hub.",
+      text: "Informe quantos BTC voc\xEA tem. A etiqueta, a cor e a moeda aparecem no painel.",
       cls: "nxbtc-desc"
     });
     el.createEl("label", { text: "Quantidade de Bitcoin (BTC)", cls: "nxbtc-label" });
@@ -243,12 +243,8 @@ var BitcoinModal = class extends Modal {
     this.campoCor = el.createEl("input", { type: "color" });
     this.campoCor.value = d.cor;
     const row = el.createDiv({ cls: "nxbtc-actions" });
-    row.createEl("button", { text: "Atualizar cota\xE7\xE3o" }).onclick = async () => {
-      await this.plugin.buscarPrecos(true);
-      new Notice("Cota\xE7\xE3o do Bitcoin atualizada.");
-    };
     row.createEl("button", { text: "Cancelar" }).onclick = () => this.close();
-    row.createEl("button", { text: "Salvar", cls: "mod-cta" }).onclick = () => {
+    row.createEl("button", { text: "Salvar saldo", cls: "mod-cta" }).onclick = () => {
       const btc = Number(this.campoBtc.value);
       this.plugin.dados = core.normalizar({
         btc: isFinite(btc) && btc >= 0 ? btc : 0,
@@ -256,191 +252,74 @@ var BitcoinModal = class extends Modal {
         etiqueta: this.campoEtiqueta.value,
         cor: this.campoCor.value,
         precos: this.plugin.dados.precos,
-        atualizadoEm: this.plugin.dados.atualizadoEm
+        atualizadoEm: this.plugin.dados.atualizadoEm,
+        historico: this.plugin.dados.historico,
+        amostras: this.plugin.dados.amostras,
+        mercado: this.plugin.dados.mercado
       });
       this.plugin.salvar();
-      this.plugin.renderizarPainel();
+      this.plugin.atualizarViews();
       this.close();
-      new Notice("Configura\xE7\xE3o do Bitcoin salva.");
+      new Notice("Saldo de Bitcoin salvo: " + core.fmtBtc(this.plugin.dados.btc) + " BTC");
     };
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-module.exports = class NexusBitcoinPlugin extends Plugin {
-  async onload() {
-    this.dados = core.normalizar(await this.loadData());
-    this.observador = null;
-    this.agent = null;
-    this.abaAtiva = false;
-    this.addCommand({
-      id: "nexus-bitcoin-configurar",
-      name: "Bitcoin \u2014 configurar saldo (Nexus Hub)",
-      callback: () => new BitcoinModal(this.app, this).open()
-    });
-    this.addCommand({
-      id: "nexus-bitcoin-atualizar-preco",
-      name: "Bitcoin \u2014 atualizar cota\xE7\xE3o",
-      callback: async () => {
-        await this.buscarPrecos(true);
-        this.renderizarPainel();
-        new Notice("Cota\xE7\xE3o do Bitcoin atualizada.");
-      }
-    });
-    this.injetarEstilo();
-    this.app.workspace.onLayoutReady(() => {
-      this.agendarInjecao();
-      this.buscarPrecos(false).then(() => this.renderizarPainel());
-    });
+var BitcoinView = class extends ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.poll = null;
   }
-  injetarEstilo() {
-    let s = document.getElementById("nxbtc-style");
-    if (!s) {
-      s = document.createElement("style");
-      s.id = "nxbtc-style";
-      document.head.appendChild(s);
-    }
-    s.textContent = CSS;
+  getViewType() {
+    return VIEW_TYPE;
   }
-  async salvar() {
-    await this.saveData(this.dados);
+  getDisplayText() {
+    return "Bitcoin";
   }
-  async buscarPrecos(forcar) {
-    if (!forcar && !core.precisaAtualizar(this.dados.atualizadoEm)) return;
-    try {
-      const r = await requestUrl({
-        url: core.urlPrecos(),
-        method: "GET",
-        headers: { accept: "application/json" }
-      });
-      const precos = core.precosDaResposta(r.json);
-      if (precos) {
-        this.dados.precos = precos;
-        this.dados.atualizadoEm = (/* @__PURE__ */ new Date()).toISOString();
-        const mercado = core.mercadoDaResposta(r.json);
-        if (mercado) this.dados.mercado = mercado;
-        this.dados.amostras.push({
-          t: this.dados.atualizadoEm,
-          BRL: precos.BRL,
-          USD: precos.USD,
-          EUR: precos.EUR,
-          CHF: precos.CHF
-        });
-        this.dados.amostras = this.dados.amostras.slice(-120);
-        const hoje = this.dados.atualizadoEm.slice(0, 10);
-        const ultimo = this.dados.historico[this.dados.historico.length - 1];
-        if (!ultimo || ultimo.data !== hoje) {
-          this.dados.historico.push({
-            data: hoje,
-            BRL: precos.BRL,
-            USD: precos.USD,
-            EUR: precos.EUR,
-            CHF: precos.CHF
-          });
-          this.dados.historico = this.dados.historico.slice(-30);
-        }
-        await this.salvar();
-      }
-    } catch (e) {
-    }
+  getIcon() {
+    return "bitcoin";
   }
-  agendarInjecao() {
-    if (!this.observador) {
-      this.observador = new MutationObserver(() => {
-        if (this.agent) return;
-        this.agent = setTimeout(() => {
-          this.agent = null;
-          this.tentarInjetar();
-        }, 120);
-      });
-      this.observador.observe(document.body, { childList: true, subtree: true });
-    }
-    this.tentarInjetar();
-  }
-  tentarInjetar() {
-    const nav = document.querySelector(".nav-container");
-    const hub = document.querySelector(".nexus-hub-grid-container");
-    if (!nav || !hub) return;
-    const antigo = document.getElementById(CARD_ID);
-    if (antigo) antigo.remove();
-    const antigaView = document.getElementById("nxbtc-view");
-    if (antigaView) antigaView.remove();
-    let painel = document.getElementById("nxbtc-panel");
-    if (!painel) {
-      painel = document.createElement("aside");
-      painel.id = "nxbtc-panel";
-      painel.className = "nxbtc-panel";
-      hub.appendChild(painel);
-    }
-    let item = nav.querySelector('[data-nxbtc="nav"]');
-    if (!item) {
-      item = document.createElement("div");
-      item.className = "nav-item nxbtc-nav";
-      item.setAttribute("data-nxbtc", "nav");
-      item.innerHTML = '<div class="nav-item-icon"><span class="nxbtc-nav-simbolo">\u20BF</span></div><div class="nav-item-label">Bitcoin</div>';
-      nav.appendChild(item);
-      item.addEventListener("click", (ev) => {
-        ev.stopImmediatePropagation();
-        ev.preventDefault();
-        this.abaAtiva = true;
-        this.renderizarPainel();
-        this.iniciarPoll();
-      }, true);
-      nav.addEventListener("click", (ev) => {
-        if (!ev.target.closest('[data-nxbtc="nav"]')) {
-          this.abaAtiva = false;
-          this.pararPoll();
-          painel.classList.remove("is-open");
-          item.classList.remove("is-active");
-        }
-      }, true);
-    }
-    item.classList.toggle("is-active", !!this.abaAtiva);
-    painel.classList.toggle("is-open", !!this.abaAtiva);
-    if (this.abaAtiva) this.renderizarPainel();
-  }
-  iniciarPoll() {
-    if (this.poll) return;
+  async onOpen() {
+    this.contentEl.addClass("nexus-bitcoin-view");
+    this.render();
+    await this.plugin.buscarPrecos(false);
+    this.render();
     this.poll = setInterval(async () => {
-      if (!this.abaAtiva) {
-        this.pararPoll();
-        return;
-      }
-      await this.buscarPrecos(true);
-      this.renderizarPainel();
+      await this.plugin.buscarPrecos(true);
+      this.render();
     }, 6e4);
   }
-  pararPoll() {
+  async onClose() {
     if (this.poll) {
       clearInterval(this.poll);
       this.poll = null;
     }
   }
-  renderizarPainel() {
-    const painel = document.getElementById("nxbtc-panel");
-    if (!painel) return;
-    painel.classList.add("is-open");
-    const view = painel;
-    const d = this.dados;
+  render() {
+    const el = this.contentEl;
+    const d = this.plugin.dados;
+    const valorAtual = el.querySelector("#nxbtc-valor");
+    const preservado = valorAtual ? valorAtual.value : "";
     const sats = core.btcParaSats(d.btc);
     const valores = core.converterFiat(d.btc, d.precos);
     const atualizado = d.atualizadoEm ? new Date(d.atualizadoEm).toLocaleString("pt-BR") : "ainda sem cota\xE7\xE3o";
     const historico = (d.historico || []).slice().reverse().slice(0, 10);
-    const campoAtual = view.querySelector("#nxbtc-valor");
-    const valorPreservado = campoAtual ? campoAtual.value : "";
-    view.innerHTML = [
-      '<div class="nxbtc-head">',
-      '<div class="nxbtc-titulo"><span class="nxbtc-bola" style="background:',
+    const m = d.mercado || {};
+    el.innerHTML = [
+      '<div class="nxbtc-view">',
+      '<div class="nxbtc-head"><div class="nxbtc-titulo">',
+      '<span class="nxbtc-bola" style="background:',
       d.cor,
       '">\u20BF</span>',
       "<span>",
       d.etiqueta,
-      "</span></div>",
+      " \u2014 reserva financeira</span></div>",
       '<div class="nxbtc-botoes">',
-      '<button data-nxbtc="atualizar" title="Atualizar cota\xE7\xE3o">\u21BB</button>',
-      '<button data-nxbtc="configurar" title="Configurar">\u2699</button>',
-      '<button data-nxbtc="fechar" title="Fechar painel">\u2715</button>',
+      '<button data-nxbtc="saldo" title="Adicionar/editar saldo">\uFF0B Saldo</button>',
+      '<button data-nxbtc="atualizar" title="Atualizar cota\xE7\xE3o">\u21BB Atualizar</button>',
       "</div></div>",
       '<div class="nxbtc-saldo"><span class="nxbtc-btc">',
       core.fmtBtc(d.btc),
@@ -450,71 +329,75 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
       core.fmtSats(sats),
       " sats</div>",
       '<div class="nxbtc-valores">',
-      core.MOEDAS.map((m) => '<div class="nxbtc-moeda"><span>' + m.id + "</span><b>" + (valores[m.id] == null ? "\u2014" : core.fmtFiat(valores[m.id], m.id)) + "</b></div>").join(""),
+      core.MOEDAS.map((x) => '<div class="nxbtc-moeda"><span>' + x.id + "</span><b>" + (valores[x.id] == null ? "\u2014" : core.fmtFiat(valores[x.id], x.id)) + "</b></div>").join(""),
       "</div>",
       '<div class="nxbtc-mercado">',
-      d.mercado && isFinite(d.mercado.variacao24h) ? '<div class="nxbtc-kpi"><span>Varia\xE7\xE3o 24h</span><b class="' + (d.mercado.variacao24h >= 0 ? "up" : "down") + '">' + (d.mercado.variacao24h >= 0 ? "+" : "") + d.mercado.variacao24h.toFixed(2).replace(".", ",") + "%</b></div>" : "",
-      d.mercado && d.mercado.marketCap ? '<div class="nxbtc-kpi"><span>Valor de mercado</span><b>' + core.fmtFiat(d.mercado.marketCap, "BRL") + "</b></div>" : "",
-      d.mercado && d.mercado.volume24h ? '<div class="nxbtc-kpi"><span>Volume 24h</span><b>' + core.fmtFiat(d.mercado.volume24h, "BRL") + "</b></div>" : "",
-      d.mercado && d.mercado.maxima24h ? '<div class="nxbtc-kpi"><span>M\xE1x / m\xEDn 24h</span><b>' + core.fmtFiat(d.mercado.maxima24h, "BRL") + " / " + core.fmtFiat(d.mercado.minima24h, "BRL") + "</b></div>" : "",
+      isFinite(m.variacao24h) ? '<div class="nxbtc-kpi"><span>Varia\xE7\xE3o 24h</span><b class="' + (m.variacao24h >= 0 ? "up" : "down") + '">' + (m.variacao24h >= 0 ? "+" : "") + m.variacao24h.toFixed(2).replace(".", ",") + "%</b></div>" : "",
+      m.marketCap ? '<div class="nxbtc-kpi"><span>Valor de mercado</span><b>' + core.fmtFiat(m.marketCap, "BRL") + "</b></div>" : "",
+      m.volume24h ? '<div class="nxbtc-kpi"><span>Volume 24h</span><b>' + core.fmtFiat(m.volume24h, "BRL") + "</b></div>" : "",
+      m.maxima24h ? '<div class="nxbtc-kpi"><span>M\xE1x / m\xEDn 24h</span><b>' + core.fmtFiat(m.maxima24h, "BRL") + " / " + core.fmtFiat(m.minima24h, "BRL") + "</b></div>" : "",
       "</div>",
-      '<div class="nxbtc-grafico-wrap"><canvas id="nxbtc-grafico" height="160"></canvas></div>',
-      '<div class="nxbtc-conversor">',
-      "<label>Converter para Bitcoin</label>",
+      '<div class="nxbtc-grafico-wrap"><canvas id="nxbtc-grafico" height="220"></canvas></div>',
+      '<div class="nxbtc-conversor"><label>Converter moeda para Bitcoin</label>',
       '<div class="nxbtc-linha">',
       '<input id="nxbtc-valor" type="number" min="0" step="0.01" placeholder="100,00">',
       '<select id="nxbtc-moeda">',
-      core.MOEDAS.map((m) => '<option value="' + m.id + '"' + (m.id === d.moeda ? " selected" : "") + ">" + m.id + "</option>").join(""),
+      core.MOEDAS.map((x) => '<option value="' + x.id + '"' + (x.id === d.moeda ? " selected" : "") + ">" + x.id + "</option>").join(""),
       "</select>",
       '<button data-nxbtc="converter">Calcular</button>',
-      "</div>",
-      '<div id="nxbtc-resultado" class="nxbtc-resultado">\u2014</div>',
-      "</div>",
+      '</div><div id="nxbtc-resultado" class="nxbtc-resultado">\u2014</div></div>',
       '<div class="nxbtc-relatorio"><h3>Acompanhamento da cota\xE7\xE3o</h3>',
-      historico.length ? '<table class="nxbtc-tabela"><tr><th>Data</th><th>BRL</th><th>USD</th><th>EUR</th><th>CHF</th></tr>' + historico.map((h) => "<tr><td>" + h.data.split("-").reverse().join("/") + "</td>" + core.MOEDAS.map((m) => "<td>" + (h[m.id] == null ? "\u2014" : core.fmtFiat(h[m.id], m.id)) + "</td>").join("") + "</tr>").join("") + "</table>" : '<div class="nxbtc-vazio">Sem hist\xF3rico ainda \u2014 atualize a cota\xE7\xE3o para come\xE7ar.</div>',
+      historico.length ? '<table class="nxbtc-tabela"><tr><th>Data</th><th>BRL</th><th>USD</th><th>EUR</th><th>CHF</th></tr>' + historico.map((h) => "<tr><td>" + h.data.split("-").reverse().join("/") + "</td>" + core.MOEDAS.map((x) => "<td>" + (h[x.id] == null ? "\u2014" : core.fmtFiat(h[x.id], x.id)) + "</td>").join("") + "</tr>").join("") + "</table>" : '<div class="nxbtc-vazio">Sem hist\xF3rico \u2014 use \u21BB Atualizar para come\xE7ar.</div>',
       "</div>",
       '<div class="nxbtc-status">Cota\xE7\xE3o: ',
       atualizado,
-      " \xB7 CoinGecko</div>"
+      " \xB7 CoinGecko</div>",
+      "</div>"
     ].join("");
-    const campoNovo = view.querySelector("#nxbtc-valor");
-    if (campoNovo && valorPreservado) campoNovo.value = valorPreservado;
+    const campo = el.querySelector("#nxbtc-valor");
+    if (campo && preservado) campo.value = preservado;
     this.desenharGrafico();
-    view.onclick = (ev) => {
-      const el = ev.target.closest("[data-nxbtc]");
-      if (!el) return;
-      const act = el.getAttribute("data-nxbtc");
-      if (act === "configurar") new BitcoinModal(this.app, this).open();
+    el.onclick = (ev) => {
+      const b = ev.target.closest("[data-nxbtc]");
+      if (!b) return;
+      const act = b.getAttribute("data-nxbtc");
+      if (act === "saldo") new BitcoinModal(this.app, this.plugin).open();
       if (act === "atualizar") {
-        this.buscarPrecos(true).then(() => {
-          this.renderizarPainel();
+        this.plugin.buscarPrecos(true).then(() => {
+          this.render();
           new Notice("Cota\xE7\xE3o do Bitcoin atualizada.");
         });
       }
       if (act === "converter") this.converter();
-      if (act === "fechar") {
-        this.abaAtiva = false;
-        this.pararPoll();
-        painel.classList.remove("is-open");
-        const navItem = document.querySelector('[data-nxbtc="nav"]');
-        if (navItem) navItem.classList.remove("is-active");
-      }
     };
-    const entrada = view.querySelector("#nxbtc-valor");
-    if (entrada) {
-      entrada.addEventListener("keydown", (ev) => {
+    if (campo) {
+      campo.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter") this.converter();
       });
     }
   }
+  converter() {
+    const el = this.contentEl;
+    const out = el.querySelector("#nxbtc-resultado");
+    if (!out) return;
+    const valor = Number(el.querySelector("#nxbtc-valor").value);
+    const moeda = el.querySelector("#nxbtc-moeda").value;
+    const preco = this.plugin.dados.precos && this.plugin.dados.precos[moeda];
+    const btc = core.fiatParaBtc(valor, preco);
+    if (btc == null) {
+      out.textContent = "Sem cota\xE7\xE3o dispon\xEDvel para " + moeda + ".";
+      return;
+    }
+    out.innerHTML = "<b>" + core.fmtBtc(btc) + " BTC</b> \xB7 " + core.fmtSats(core.btcParaSats(btc)) + " sats";
+  }
   desenharGrafico() {
-    const canvas = document.getElementById("nxbtc-grafico");
+    const canvas = this.contentEl.querySelector("#nxbtc-grafico");
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const amostras = (this.dados.amostras || []).filter((a) => isFinite(a.BRL) && a.BRL > 0);
-    const largura = canvas.clientWidth || 420;
-    const altura = 160;
+    const amostras = (this.plugin.dados.amostras || []).filter((a) => isFinite(a.BRL) && a.BRL > 0);
+    const largura = canvas.clientWidth || 600;
+    const altura = 220;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = largura * dpr;
     canvas.height = altura * dpr;
@@ -569,29 +452,113 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
     ctx.fillText(core.fmtFiat(max, "BRL"), 8, 12);
     ctx.fillText(core.fmtFiat(min, "BRL"), 8, altura - 4);
   }
-  converter() {
-    const view = document.getElementById("nxbtc-panel");
-    if (!view) return;
-    const out = view.querySelector("#nxbtc-resultado");
-    const valor = Number(view.querySelector("#nxbtc-valor").value);
-    const moeda = view.querySelector("#nxbtc-moeda").value;
-    const preco = this.dados.precos && this.dados.precos[moeda];
-    const btc = core.fiatParaBtc(valor, preco);
-    if (btc == null) {
-      out.textContent = "Sem cota\xE7\xE3o dispon\xEDvel para " + moeda + ".";
+};
+module.exports = class NexusBitcoinPlugin extends Plugin {
+  async onload() {
+    this.dados = core.normalizar(await this.loadData());
+    this.registerView(VIEW_TYPE, (leaf) => new BitcoinView(leaf, this));
+    this.addRibbonIcon("bitcoin", "Abrir Bitcoin", () => this.ativar());
+    this.addCommand({
+      id: "open-nexus-bitcoin-view",
+      name: "Abrir Bitcoin",
+      callback: () => this.ativar()
+    });
+    this.addCommand({
+      id: "nexus-bitcoin-saldo",
+      name: "Bitcoin \u2014 adicionar saldo",
+      callback: () => new BitcoinModal(this.app, this).open()
+    });
+    this.injetarEstilo();
+    this.app.workspace.onLayoutReady(() => this.adicionarMenuNexus());
+  }
+  async ativar() {
+    const existentes = this.app.workspace.getLeavesOfType(VIEW_TYPE);
+    if (existentes.length) {
+      this.app.workspace.revealLeaf(existentes[0]);
       return;
     }
-    out.innerHTML = "<b>" + core.fmtBtc(btc) + " BTC</b> \xB7 " + core.fmtSats(core.btcParaSats(btc)) + " sats";
+    const folha = this.app.workspace.getLeaf("tab");
+    await folha.setViewState({ type: VIEW_TYPE, active: true });
+    this.app.workspace.revealLeaf(folha);
+  }
+  adicionarMenuNexus() {
+    this.observerMenu = new MutationObserver(() => this.tentarMenu());
+    this.observerMenu.observe(document.body, { childList: true, subtree: true });
+    this.tentarMenu();
+  }
+  tentarMenu() {
+    const nav = document.querySelector(".nav-container");
+    if (!nav || nav.querySelector('[data-nxbtc="nav"]')) return;
+    const item = document.createElement("div");
+    item.className = "nav-item nxbtc-nav";
+    item.setAttribute("data-nxbtc", "nav");
+    item.innerHTML = '<div class="nav-item-icon"><span class="nxbtc-nav-simbolo">\u20BF</span></div><div class="nav-item-label">Bitcoin</div>';
+    item.addEventListener("click", (ev) => {
+      ev.stopImmediatePropagation();
+      ev.preventDefault();
+      this.ativar();
+    }, true);
+    nav.appendChild(item);
+  }
+  injetarEstilo() {
+    let s = document.getElementById("nxbtc-style");
+    if (!s) {
+      s = document.createElement("style");
+      s.id = "nxbtc-style";
+      document.head.appendChild(s);
+    }
+    s.textContent = CSS;
+  }
+  async salvar() {
+    await this.saveData(this.dados);
+  }
+  async buscarPrecos(forcar) {
+    if (!forcar && !core.precisaAtualizar(this.dados.atualizadoEm)) return;
+    try {
+      const r = await requestUrl({
+        url: core.urlPrecos(),
+        method: "GET",
+        headers: { accept: "application/json" }
+      });
+      const precos = core.precosDaResposta(r.json);
+      if (!precos) return;
+      this.dados.precos = precos;
+      this.dados.atualizadoEm = (/* @__PURE__ */ new Date()).toISOString();
+      const mercado = core.mercadoDaResposta(r.json);
+      if (mercado) this.dados.mercado = mercado;
+      this.dados.amostras.push({
+        t: this.dados.atualizadoEm,
+        BRL: precos.BRL,
+        USD: precos.USD,
+        EUR: precos.EUR,
+        CHF: precos.CHF
+      });
+      this.dados.amostras = this.dados.amostras.slice(-120);
+      const hoje = this.dados.atualizadoEm.slice(0, 10);
+      const ultimo = this.dados.historico[this.dados.historico.length - 1];
+      if (!ultimo || ultimo.data !== hoje) {
+        this.dados.historico.push({
+          data: hoje,
+          BRL: precos.BRL,
+          USD: precos.USD,
+          EUR: precos.EUR,
+          CHF: precos.CHF
+        });
+        this.dados.historico = this.dados.historico.slice(-30);
+      }
+      await this.salvar();
+      this.atualizarViews();
+    } catch (e) {
+    }
+  }
+  atualizarViews() {
+    this.app.workspace.getLeavesOfType(VIEW_TYPE).forEach((folha) => {
+      if (folha.view && typeof folha.view.render === "function") folha.view.render();
+    });
   }
   onunload() {
-    this.pararPoll();
-    if (this.observador) this.observador.disconnect();
-    if (this.agent) clearTimeout(this.agent);
+    if (this.observerMenu) this.observerMenu.disconnect();
     const s = document.getElementById("nxbtc-style");
     if (s) s.remove();
-    const view = document.getElementById("nxbtc-view");
-    if (view) view.remove();
-    const nav = document.querySelector('[data-nxbtc="nav"]');
-    if (nav) nav.remove();
   }
 };
