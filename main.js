@@ -12,7 +12,8 @@ var require_core = __commonJS({
         { id: "BRL", locale: "pt-BR", symbol: "R$" },
         { id: "USD", locale: "en-US", symbol: "$" },
         { id: "EUR", locale: "de-DE", symbol: "\u20AC" },
-        { id: "CHF", locale: "de-CH", symbol: "CHF" }
+        { id: "CHF", locale: "de-CH", symbol: "CHF" },
+        { id: "PYG", locale: "es-PY", symbol: "Gs" }
       ];
       var DEFAULTS = {
         btc: 0,
@@ -60,16 +61,25 @@ var require_core = __commonJS({
         var m = MOEDAS.find(function(x) {
           return x.id === moeda;
         }) || MOEDAS[0];
+        var casas = m.id === "PYG" ? 0 : 2;
         try {
           return new Intl.NumberFormat(m.locale, {
             style: "currency",
             currency: m.id,
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
+            minimumFractionDigits: casas,
+            maximumFractionDigits: casas
           }).format(Number(valor || 0));
         } catch (e) {
-          return m.symbol + " " + Number(valor || 0).toFixed(2);
+          return m.symbol + " " + Number(valor || 0).toFixed(casas);
         }
+      }
+      function pygDaResposta(precoUsd, jsonTaxas) {
+        var taxa = jsonTaxas && jsonTaxas.rates ? Number(jsonTaxas.rates.PYG) : NaN;
+        var usd = Number(precoUsd);
+        return isFinite(taxa) && taxa > 0 && isFinite(usd) && usd > 0 ? usd * taxa : null;
+      }
+      function urlTaxaCambio() {
+        return "https://open.er-api.com/v6/latest/USD";
       }
       function precosDaResposta(json) {
         var b = json && json.bitcoin ? json.bitcoin : null;
@@ -153,6 +163,8 @@ var require_core = __commonJS({
         formatarSaldo,
         fiatParaBtc,
         precisaAtualizar,
+        pygDaResposta,
+        urlTaxaCambio,
         urlPrecos
       };
       global.NexusBtcCore = api;
@@ -440,11 +452,11 @@ var BitcoinView = class extends ItemView {
       '<button data-nxbtc="converter">Calcular</button>',
       '</div><div id="nxbtc-resultado" class="nxbtc-resultado">\u2014</div></div>',
       '<div class="nxbtc-relatorio"><h3>Acompanhamento da cota\xE7\xE3o</h3>',
-      historico.length ? '<div class="nxbtc-tabela-wrap"><table class="nxbtc-tabela"><tr><th>Data</th><th>BRL</th><th>USD</th><th>EUR</th><th>CHF</th></tr>' + historico.map((h) => "<tr><td>" + h.data.split("-").reverse().join("/") + "</td>" + core.MOEDAS.map((x) => "<td>" + (h[x.id] == null ? "\u2014" : core.fmtFiat(h[x.id], x.id)) + "</td>").join("") + "</tr>").join("") + "</table></div>" : '<div class="nxbtc-vazio">Sem hist\xF3rico \u2014 use \u21BB Atualizar para come\xE7ar.</div>',
+      historico.length ? '<div class="nxbtc-tabela-wrap"><table class="nxbtc-tabela"><tr><th>Data</th>' + core.MOEDAS.map((x) => "<th>" + x.id + "</th>").join("") + "</tr>" + historico.map((h) => "<tr><td>" + h.data.split("-").reverse().join("/") + "</td>" + core.MOEDAS.map((x) => "<td>" + (h[x.id] == null ? "\u2014" : core.fmtFiat(h[x.id], x.id)) + "</td>").join("") + "</tr>").join("") + "</table></div>" : '<div class="nxbtc-vazio">Sem hist\xF3rico \u2014 use \u21BB Atualizar para come\xE7ar.</div>',
       "</div>",
       '<div class="nxbtc-status">Cota\xE7\xE3o: ',
       atualizado,
-      " \xB7 CoinGecko</div>",
+      " \xB7 CoinGecko (PYG via taxa USD/PYG)</div>",
       "</div>"
     ].join("");
     const campo = el.querySelector("#nxbtc-valor");
@@ -623,6 +635,27 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
       });
       const precos = core.precosDaResposta(r.json);
       if (!precos) return;
+      const taxaVelha = !this.taxaEm || Date.now() - this.taxaEm > 6 * 60 * 60 * 1e3;
+      if (taxaVelha) {
+        try {
+          const rt = await requestUrl({
+            url: core.urlTaxaCambio(),
+            method: "GET",
+            headers: { accept: "application/json" }
+          });
+          const pyg = core.pygDaResposta(precos.USD, rt.json);
+          if (pyg) {
+            precos.PYG = pyg;
+            this.taxaEm = Date.now();
+            this.pygCache = pyg;
+          }
+        } catch (e) {
+        }
+      }
+      if (precos.PYG == null) {
+        const antigo = this.pygCache || this.dados.precos && this.dados.precos.PYG;
+        if (antigo) precos.PYG = antigo;
+      }
       this.dados.precos = precos;
       this.dados.atualizadoEm = (/* @__PURE__ */ new Date()).toISOString();
       const mercado = core.mercadoDaResposta(r.json);
@@ -632,7 +665,8 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
         BRL: precos.BRL,
         USD: precos.USD,
         EUR: precos.EUR,
-        CHF: precos.CHF
+        CHF: precos.CHF,
+        PYG: precos.PYG
       });
       this.dados.amostras = this.dados.amostras.slice(-120);
       const hoje = this.dados.atualizadoEm.slice(0, 10);
@@ -643,9 +677,12 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
           BRL: precos.BRL,
           USD: precos.USD,
           EUR: precos.EUR,
-          CHF: precos.CHF
+          CHF: precos.CHF,
+          PYG: precos.PYG
         });
         this.dados.historico = this.dados.historico.slice(-30);
+      } else if (ultimo.PYG == null && precos.PYG != null) {
+        ultimo.PYG = precos.PYG;
       }
       await this.salvar();
       this.atualizarViews();
