@@ -6,7 +6,7 @@ Painel Bitcoin **dentro do dashboard financeiro Nexus Hub** do Obsidian, sem mod
 
 BRAT: adicione `oodeus369-byte/nexus-bitcoin`. Ou copie `main.js` e `manifest.json` para `.obsidian/plugins/nexus-bitcoin/`.
 
-Requer o Nexus Hub instalado e ativo. O plugin adiciona uma aba **₿ Bitcoin** no menu lateral do Nexus Hub; ao clicar nela, o conteúdo central vira o mini dashboard Bitcoin.
+Requer o Nexus Hub instalado e ativo. O plugin adiciona um item **₿ Bitcoin** no menu lateral do Nexus Hub; ao clicar nele, abre um **painel lateral** sem alterar nada do conteúdo original (Transações do Mês etc.).
 
 ## O que faz
 
@@ -14,7 +14,8 @@ Requer o Nexus Hub instalado e ativo. O plugin adiciona uma aba **₿ Bitcoin** 
 - Valor do saldo em **BRL, USD, EUR e CHF** com formatação de cada moeda.
 - Conversor: digite um valor em reais/dólar/euro/franco e veja quanto em BTC e SATS.
 - Cotação automática via CoinGecko ao abrir, com cache de 15 minutos; botão ↻ para forçar atualização. Sem internet, usa o último valor em cache.
-- **Acompanhamento:** tabela com a cotação diária guardada (até 30 dias).
+- **Dashboard lateral:** saldo BTC/SATS, BRL/USD/EUR/CHF, variação 24h, valor de mercado, volume, máxima/mínima, gráfico de preço, conversor e histórico de cotação.
+- Enquanto o painel está aberto, a cotação atualiza sozinha a cada 60 s.
 - ⚙ configura saldo, moeda preferida, etiqueta e cor do painel.
 - Comandos: `Bitcoin — configurar saldo (Nexus Hub)` e `Bitcoin — atualizar cotação`.
 
