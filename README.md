@@ -10,8 +10,9 @@ Requer o Nexus Hub instalado e ativo. O plugin cria a aba **₿ Bitcoin** (view 
 
 ## O que faz
 
-- **Adicionar/editar saldo:** botão **＋ Saldo** abre um modal para informar a quantidade em BTC, moeda preferida, etiqueta e cor.
-- Saldo em BTC com 8 casas decimais (`0,25000000 BTC`) e conversão para **SATS** (1 BTC = 100.000.000 sats).
+- **Seletor BTC ↔ SATS:** clica em um e o valor muda — tanto ao **adicionar** quanto ao **visualizar**. A unidade escolhida fica salva.
+- **Adicionar/editar saldo:** botão **＋ Saldo** abre um modal com o seletor BTC/SATS, quantidade, moeda preferida, etiqueta e cor. Ao alternar, o valor digitado é convertido na hora e o equivalente aparece abaixo.
+- Saldo em BTC com 8 casas decimais (`0,25000000 BTC`) ou em SATS (`25.000.000 SATS`), com o valor equivalente sempre visível em seguida.
 - Valor do saldo em **BRL, USD, EUR e CHF** com a formatação de cada moeda.
 - **Variação 24h** (verde/vermelho), valor de mercado, volume 24h e máxima/mínima do dia.
 - **Gráfico de preço** com as cotações coletadas (canvas, sem dependência externa).
@@ -26,4 +27,4 @@ O saldo fica em `data.json` do próprio plugin, nunca no GitHub. Nenhum dado é 
 
 ## Versão
 
-v1.1.0 — aba Bitcoin própria, modal de saldo e botões funcionais.
+v1.2.0 — seletor BTC/SATS para adicionar e visualizar, com conversão automática.

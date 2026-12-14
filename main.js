@@ -22,6 +22,7 @@ var require_core = __commonJS({
         historico: [],
         amostras: [],
         mercado: null,
+        unidade: "BTC",
         etiqueta: "Bitcoin",
         cor: "#f7931a"
       };
@@ -38,6 +39,7 @@ var require_core = __commonJS({
           historico: Array.isArray(s.historico) ? s.historico.slice(-30) : [],
           amostras: Array.isArray(s.amostras) ? s.amostras.slice(-120) : [],
           mercado: s.mercado && typeof s.mercado === "object" ? s.mercado : null,
+          unidade: s.unidade === "SATS" ? "SATS" : "BTC",
           etiqueta: String(s.etiqueta || DEFAULTS.etiqueta),
           cor: /^#[0-9a-f]{6}$/i.test(s.cor || "") ? s.cor : DEFAULTS.cor
         };
@@ -99,6 +101,28 @@ var require_core = __commonJS({
         });
         return out;
       }
+      function paraBtc(valor, unidade) {
+        var v = Number(valor);
+        if (!isFinite(v) || v < 0) return 0;
+        return unidade === "SATS" ? satsParaBtc(v) : v;
+      }
+      function formatarSaldo(btc, unidade) {
+        var b = Number(btc || 0);
+        if (unidade === "SATS") {
+          return {
+            valor: fmtSats(btcParaSats(b)),
+            unidade: "SATS",
+            outro: fmtBtc(b),
+            outraUnidade: "BTC"
+          };
+        }
+        return {
+          valor: fmtBtc(b),
+          unidade: "BTC",
+          outro: fmtSats(btcParaSats(b)),
+          outraUnidade: "SATS"
+        };
+      }
       function fiatParaBtc(valor, preco) {
         var p = Number(preco);
         var v = Number(valor);
@@ -125,6 +149,8 @@ var require_core = __commonJS({
         precosDaResposta,
         mercadoDaResposta,
         converterFiat,
+        paraBtc,
+        formatarSaldo,
         fiatParaBtc,
         precisaAtualizar,
         urlPrecos
@@ -198,6 +224,14 @@ var require_style = __commonJS({
       "background:var(--interactive-accent);color:#fff;border:none}",
       ".nxbtc-resultado{margin-top:8px;font-size:.95em;overflow-wrap:anywhere}",
       ".nxbtc-status{margin-top:10px;font-size:.75em;color:var(--text-muted);overflow-wrap:anywhere}",
+      ".nxbtc-toggle{display:inline-flex;margin:10px 0 4px;padding:3px;gap:3px;",
+      "border:1px solid var(--background-modifier-border);border-radius:8px;",
+      "background:var(--background-secondary)}",
+      ".nxbtc-toggle button{padding:5px 14px;border:none;border-radius:6px;cursor:pointer;",
+      "background:transparent;color:var(--text-muted);font-family:inherit;font-size:12px;",
+      "font-weight:600;transition:background .15s,color .15s}",
+      ".nxbtc-toggle button.ativo{background:var(--interactive-accent);color:#fff}",
+      ".nxbtc-dica{font-size:.8em;color:var(--text-muted);margin-top:4px}",
       ".nxbtc-desc{font-size:12px;color:var(--text-muted)}",
       ".nxbtc-label{display:block;font-size:12px;font-weight:600;margin:10px 0 4px}",
       ".nxbtc-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}",
@@ -227,9 +261,36 @@ var BitcoinModal = class extends Modal {
       text: "Informe quantos BTC voc\xEA tem. A etiqueta, a cor e a moeda aparecem no painel.",
       cls: "nxbtc-desc"
     });
-    el.createEl("label", { text: "Quantidade de Bitcoin (BTC)", cls: "nxbtc-label" });
+    this.unidade = d.unidade;
+    this.valorBtc = d.btc;
+    el.createEl("label", { text: "Adicionar em", cls: "nxbtc-label" });
+    const alternador = el.createDiv({ cls: "nxbtc-toggle" });
+    const btnBtc = alternador.createEl("button", { text: "BTC", type: "button" });
+    const btnSats = alternador.createEl("button", { text: "SATS", type: "button" });
+    this.labelQtd = el.createEl("label", { cls: "nxbtc-label" });
     this.campoBtc = el.createEl("input", { type: "number", step: "0.00000001", min: "0" });
-    this.campoBtc.value = String(d.btc);
+    this.campoBtc.value = this.unidade === "SATS" ? String(core.btcParaSats(d.btc)) : String(d.btc);
+    this.dica = el.createDiv({ cls: "nxbtc-dica" });
+    const atualizarDica = () => {
+      this.dica.textContent = this.unidade === "SATS" ? "Equivalente: " + core.fmtBtc(this.valorBtc) + " BTC" : "Equivalente: " + core.fmtSats(core.btcParaSats(this.valorBtc)) + " sats";
+      btnBtc.classList.toggle("ativo", this.unidade === "BTC");
+      btnSats.classList.toggle("ativo", this.unidade === "SATS");
+      this.labelQtd.textContent = this.unidade === "SATS" ? "Quantidade em Satoshis (SATS)" : "Quantidade de Bitcoin (BTC)";
+      this.campoBtc.step = this.unidade === "SATS" ? "1" : "0.00000001";
+    };
+    this.campoBtc.addEventListener("input", () => {
+      this.valorBtc = core.paraBtc(this.campoBtc.value, this.unidade);
+      atualizarDica();
+    });
+    const trocarUnidade = (nova) => {
+      this.valorBtc = core.paraBtc(this.campoBtc.value, this.unidade);
+      this.unidade = nova;
+      this.campoBtc.value = nova === "SATS" ? String(core.btcParaSats(this.valorBtc)) : String(this.valorBtc);
+      atualizarDica();
+    };
+    btnBtc.onclick = () => trocarUnidade("BTC");
+    btnSats.onclick = () => trocarUnidade("SATS");
+    atualizarDica();
     el.createEl("label", { text: "Moeda preferida", cls: "nxbtc-label" });
     this.campoMoeda = el.createEl("select");
     core.MOEDAS.forEach((m) => {
@@ -245,9 +306,10 @@ var BitcoinModal = class extends Modal {
     const row = el.createDiv({ cls: "nxbtc-actions" });
     row.createEl("button", { text: "Cancelar" }).onclick = () => this.close();
     row.createEl("button", { text: "Salvar saldo", cls: "mod-cta" }).onclick = () => {
-      const btc = Number(this.campoBtc.value);
+      const btc = core.paraBtc(this.campoBtc.value, this.unidade);
       this.plugin.dados = core.normalizar({
-        btc: isFinite(btc) && btc >= 0 ? btc : 0,
+        btc,
+        unidade: this.unidade,
         moeda: this.campoMoeda.value,
         etiqueta: this.campoEtiqueta.value,
         cor: this.campoCor.value,
@@ -303,7 +365,7 @@ var BitcoinView = class extends ItemView {
     const d = this.plugin.dados;
     const valorAtual = el.querySelector("#nxbtc-valor");
     const preservado = valorAtual ? valorAtual.value : "";
-    const sats = core.btcParaSats(d.btc);
+    const saldo = core.formatarSaldo(d.btc, d.unidade);
     const valores = core.converterFiat(d.btc, d.precos);
     const atualizado = d.atualizadoEm ? new Date(d.atualizadoEm).toLocaleString("pt-BR") : "ainda sem cota\xE7\xE3o";
     const historico = (d.historico || []).slice().reverse().slice(0, 10);
@@ -321,13 +383,25 @@ var BitcoinView = class extends ItemView {
       '<button data-nxbtc="saldo" title="Adicionar/editar saldo">\uFF0B Saldo</button>',
       '<button data-nxbtc="atualizar" title="Atualizar cota\xE7\xE3o">\u21BB Atualizar</button>',
       "</div></div>",
+      '<div class="nxbtc-toggle">',
+      '<button data-nxbtc="unidade" data-unidade="BTC" type="button" class="',
+      d.unidade === "BTC" ? "ativo" : "",
+      '">BTC</button>',
+      '<button data-nxbtc="unidade" data-unidade="SATS" type="button" class="',
+      d.unidade === "SATS" ? "ativo" : "",
+      '">SATS</button>',
+      "</div>",
       '<div class="nxbtc-saldo"><span class="nxbtc-btc">',
-      core.fmtBtc(d.btc),
+      saldo.valor,
       "</span>",
-      '<span class="nxbtc-unidade">BTC</span></div>',
+      '<span class="nxbtc-unidade">',
+      saldo.unidade,
+      "</span></div>",
       '<div class="nxbtc-sats">',
-      core.fmtSats(sats),
-      " sats</div>",
+      saldo.outro,
+      " ",
+      saldo.outraUnidade,
+      "</div>",
       '<div class="nxbtc-valores">',
       core.MOEDAS.map((x) => '<div class="nxbtc-moeda"><span>' + x.id + "</span><b>" + (valores[x.id] == null ? "\u2014" : core.fmtFiat(valores[x.id], x.id)) + "</b></div>").join(""),
       "</div>",
@@ -362,6 +436,14 @@ var BitcoinView = class extends ItemView {
       if (!b) return;
       const act = b.getAttribute("data-nxbtc");
       if (act === "saldo") new BitcoinModal(this.app, this.plugin).open();
+      if (act === "unidade") {
+        const nova = b.getAttribute("data-unidade");
+        if (nova && nova !== this.plugin.dados.unidade) {
+          this.plugin.dados.unidade = nova;
+          this.plugin.salvar();
+          this.render();
+        }
+      }
       if (act === "atualizar") {
         this.plugin.buscarPrecos(true).then(() => {
           this.render();
