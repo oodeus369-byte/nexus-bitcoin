@@ -185,7 +185,8 @@ var require_style = __commonJS({
       ".nxbtc-kpi b.down{color:var(--text-error)}",
       ".nxbtc-grafico-wrap{margin:10px 0;border:1px solid var(--background-modifier-border);",
       "border-radius:8px;background:var(--background-secondary);padding:6px}",
-      ".nxbtc-grafico-wrap canvas{width:100%;height:160px;display:block}",
+      ".nxbtc-grafico-wrap canvas{width:100%;height:220px;display:block}",
+      ".nxbtc-tabela-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}",
       ".nxbtc-relatorio{margin-top:18px;border-top:1px solid var(--background-modifier-border);padding-top:14px}",
       ".nxbtc-relatorio h3{margin:0 0 10px;font-size:1em}",
       ".nxbtc-tabela{width:100%;border-collapse:collapse;font-size:.85em}",
@@ -238,7 +239,19 @@ var require_style = __commonJS({
       ".nxbtc-actions button{padding:8px 12px;border-radius:8px;cursor:pointer;",
       "border:1px solid var(--background-modifier-border);background:var(--background-secondary);",
       "color:var(--text-normal);font-family:inherit;font-size:12px}",
-      ".nxbtc-actions button.mod-cta{background:var(--interactive-accent);color:#fff;border:none}"
+      ".nxbtc-actions button.mod-cta{background:var(--interactive-accent);color:#fff;border:none}",
+      "@media (max-width:520px){",
+      ".nxbtc-mercado{grid-template-columns:1fr}",
+      ".nxbtc-btc{font-size:1.3em}",
+      ".nxbtc-botoes{width:100%}",
+      ".nxbtc-botoes button{flex:1;min-height:40px}",
+      ".nxbtc-toggle{width:100%}",
+      ".nxbtc-toggle button{flex:1;min-height:40px}",
+      ".nxbtc-linha button{min-height:40px}",
+      ".nxbtc-valores{grid-template-columns:repeat(2,minmax(0,1fr))}",
+      ".nxbtc-linha input,.nxbtc-linha select{flex:1 1 100%}",
+      ".nxbtc-tabela{font-size:.78em;white-space:nowrap}",
+      "}"
     ].join("\n");
   }
 });
@@ -346,6 +359,12 @@ var BitcoinView = class extends ItemView {
   }
   async onOpen() {
     this.contentEl.addClass("nexus-bitcoin-view");
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObs = new ResizeObserver(() => this.desenharGrafico());
+      this.resizeObs.observe(this.contentEl);
+      this.register(() => this.resizeObs.disconnect());
+    }
+    this.registerDomEvent(window, "resize", () => this.desenharGrafico());
     this.render();
     await this.plugin.buscarPrecos(false);
     this.render();
@@ -421,7 +440,7 @@ var BitcoinView = class extends ItemView {
       '<button data-nxbtc="converter">Calcular</button>',
       '</div><div id="nxbtc-resultado" class="nxbtc-resultado">\u2014</div></div>',
       '<div class="nxbtc-relatorio"><h3>Acompanhamento da cota\xE7\xE3o</h3>',
-      historico.length ? '<table class="nxbtc-tabela"><tr><th>Data</th><th>BRL</th><th>USD</th><th>EUR</th><th>CHF</th></tr>' + historico.map((h) => "<tr><td>" + h.data.split("-").reverse().join("/") + "</td>" + core.MOEDAS.map((x) => "<td>" + (h[x.id] == null ? "\u2014" : core.fmtFiat(h[x.id], x.id)) + "</td>").join("") + "</tr>").join("") + "</table>" : '<div class="nxbtc-vazio">Sem hist\xF3rico \u2014 use \u21BB Atualizar para come\xE7ar.</div>',
+      historico.length ? '<div class="nxbtc-tabela-wrap"><table class="nxbtc-tabela"><tr><th>Data</th><th>BRL</th><th>USD</th><th>EUR</th><th>CHF</th></tr>' + historico.map((h) => "<tr><td>" + h.data.split("-").reverse().join("/") + "</td>" + core.MOEDAS.map((x) => "<td>" + (h[x.id] == null ? "\u2014" : core.fmtFiat(h[x.id], x.id)) + "</td>").join("") + "</tr>").join("") + "</table></div>" : '<div class="nxbtc-vazio">Sem hist\xF3rico \u2014 use \u21BB Atualizar para come\xE7ar.</div>',
       "</div>",
       '<div class="nxbtc-status">Cota\xE7\xE3o: ',
       atualizado,
@@ -430,7 +449,7 @@ var BitcoinView = class extends ItemView {
     ].join("");
     const campo = el.querySelector("#nxbtc-valor");
     if (campo && preservado) campo.value = preservado;
-    this.desenharGrafico();
+    requestAnimationFrame(() => this.desenharGrafico());
     el.onclick = (ev) => {
       const b = ev.target.closest("[data-nxbtc]");
       if (!b) return;
@@ -478,7 +497,7 @@ var BitcoinView = class extends ItemView {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const amostras = (this.plugin.dados.amostras || []).filter((a) => isFinite(a.BRL) && a.BRL > 0);
-    const largura = canvas.clientWidth || 600;
+    const largura = Math.max(canvas.clientWidth || 0, 280);
     const altura = 220;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = largura * dpr;

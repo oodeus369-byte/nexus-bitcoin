@@ -21,6 +21,10 @@ Requer o Nexus Hub instalado e ativo. O plugin cria a aba **₿ Bitcoin** (view 
 - Cotação via CoinGecko ao abrir, com cache de 15 minutos; botão **↻ Atualizar** força a atualização. Enquanto a aba está aberta, atualiza sozinha a cada 60 s. Sem internet, mantém o último valor salvo.
 - Comandos: **Abrir Bitcoin** e **Bitcoin — adicionar saldo**.
 
+## Celular
+
+O manifesto declara `isDesktopOnly: false`, então o plugin aparece para instalar no Obsidian Mobile. A layout se adapta a telas estreitas: KPIs em uma coluna, botões e seletor com 40 px de altura para toque, moedas em duas colunas e a tabela de histórico com rolagem horizontal. O gráfico é redesenhado ao girar a tela.
+
 ## Privacidade
 
 O saldo fica em `data.json` do próprio plugin, nunca no GitHub. Nenhum dado é enviado além da consulta pública de preço ao CoinGecko.
