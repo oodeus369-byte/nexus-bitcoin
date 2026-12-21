@@ -18,8 +18,12 @@ Requer o Nexus Hub instalado e ativo. O plugin cria a aba **₿ Bitcoin** (view 
 - **Gráfico de preço** com as cotações coletadas (canvas, sem dependência externa).
 - **Conversor:** digite um valor em reais/dólar/euro/franco/guarani e veja quanto em BTC e SATS.
 - **Acompanhamento:** tabela com a cotação diária guardada (até 30 dias).
+- **Acompanhamento do investimento:** botão **＋ Compra** registra data, quantidade (BTC/SATS), moeda e preço pago; o painel mostra total investido, preço médio, lucro/prejuízo e ROI na moeda preferida, com lista de compras removível.
+- **Projeção e metas:** meta em BTC/SATS com barra de progresso; simulador de preço-alvo ("se o BTC chegar a...") e de aportes mensais mantendo a cotação de hoje.
+- **Evolução do patrimônio:** valor da reserva ao longo dos dias registrados, com variação no período e gráfico próprio.
+- **Alerta de cotação:** defina acima/abaixo de um preço na moeda preferida e o plugin avisa uma vez quando a cotação atingir o valor.
 - Cotação via CoinGecko ao abrir, com cache de 15 minutos; botão **↻ Atualizar** força a atualização. Enquanto a aba está aberta, atualiza sozinha a cada 60 s. Sem internet, mantém o último valor salvo.
-- Comandos: **Abrir Bitcoin** e **Bitcoin — adicionar saldo**.
+- Comandos: **Abrir Bitcoin**, **Bitcoin — adicionar saldo** e **Bitcoin — registrar compra**.
 
 ## Celular
 
@@ -31,4 +35,4 @@ O saldo fica em `data.json` do próprio plugin, nunca no GitHub. Nenhum dado é 
 
 ## Versão
 
-v1.3.0 — moeda Guarani (PYG) no saldo, no conversor, no modal e no histórico.
+v1.4.0 — acompanhamento do investimento, projeção e metas, evolução do patrimônio e alerta de cotação.

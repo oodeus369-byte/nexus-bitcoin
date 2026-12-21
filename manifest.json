@@ -1,9 +1,9 @@
 {
   "id": "nexus-bitcoin",
   "name": "Bitcoin — Nexus Hub",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "minAppVersion": "1.5.0",
-  "description": "Painel Bitcoin integrado ao Nexus Hub: saldo em BTC, SATS e conversão para BRL, USD, EUR, CHF e Guarani (PYG).",
+  "description": "Dashboard Bitcoin no Nexus Hub: saldo BTC/SATS, BRL/USD/EUR/CHF/PYG, acompanhamento do investimento, projeção, evolução e alertas.",
   "author": "Oodeus",
   "authorUrl": "https://github.com/oodeus369-byte",
   "isDesktopOnly": false

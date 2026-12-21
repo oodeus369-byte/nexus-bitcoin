@@ -24,6 +24,9 @@ var require_core = __commonJS({
         amostras: [],
         mercado: null,
         unidade: "BTC",
+        operacoes: [],
+        metaBtc: 0,
+        alerta: null,
         etiqueta: "Bitcoin",
         cor: "#f7931a"
       };
@@ -41,6 +44,27 @@ var require_core = __commonJS({
           amostras: Array.isArray(s.amostras) ? s.amostras.slice(-120) : [],
           mercado: s.mercado && typeof s.mercado === "object" ? s.mercado : null,
           unidade: s.unidade === "SATS" ? "SATS" : "BTC",
+          operacoes: Array.isArray(s.operacoes) ? s.operacoes.filter(function(op) {
+            return op && isFinite(Number(op.btc)) && Number(op.btc) > 0 && isFinite(Number(op.precoUnit)) && Number(op.precoUnit) > 0 && typeof op.data === "string" && op.data;
+          }).map(function(op, i) {
+            return {
+              id: String(op.id || "op" + i),
+              data: op.data,
+              btc: Number(op.btc),
+              moeda: MOEDAS.some(function(m) {
+                return m.id === op.moeda;
+              }) ? op.moeda : "BRL",
+              precoUnit: Number(op.precoUnit)
+            };
+          }).slice(-120) : [],
+          metaBtc: Number(s.metaBtc) > 0 ? Number(s.metaBtc) : 0,
+          alerta: s.alerta && (s.alerta.condicao === "acima" || s.alerta.condicao === "abaixo") && isFinite(Number(s.alerta.preco)) && Number(s.alerta.preco) > 0 ? {
+            condicao: s.alerta.condicao,
+            preco: Number(s.alerta.preco),
+            moeda: MOEDAS.some(function(m) {
+              return m.id === s.alerta.moeda;
+            }) ? s.alerta.moeda : "BRL"
+          } : null,
           etiqueta: String(s.etiqueta || DEFAULTS.etiqueta),
           cor: /^#[0-9a-f]{6}$/i.test(s.cor || "") ? s.cor : DEFAULTS.cor
         };
@@ -138,6 +162,86 @@ var require_core = __commonJS({
         var v = Number(valor);
         return isFinite(p) && p > 0 && isFinite(v) && v >= 0 ? v / p : null;
       }
+      function totalOperacao(op) {
+        return Number(op && op.btc) * Number(op && op.precoUnit);
+      }
+      function totaisInvestimento(operacoes, precos, moedaPref) {
+        var pref = MOEDAS.some(function(m) {
+          return m.id === moedaPref;
+        }) ? moedaPref : "BRL";
+        var totalBtc = 0, totalInvestido = 0;
+        (operacoes || []).forEach(function(op) {
+          totalBtc += Number(op.btc || 0);
+          var total = totalOperacao(op);
+          if (op.moeda === pref) {
+            totalInvestido += total;
+          } else {
+            var precoOp = precos && precos[op.moeda];
+            var precoPref = precos && precos[pref];
+            if (isFinite(precoOp) && precoOp > 0 && isFinite(precoPref) && precoPref > 0) {
+              totalInvestido += total * (precoPref / precoOp);
+            } else {
+              totalInvestido += total;
+            }
+          }
+        });
+        return {
+          totalBtc,
+          totalInvestido,
+          precoMedio: totalBtc > 0 ? totalInvestido / totalBtc : 0
+        };
+      }
+      function lucroRoi(valorAtual, totalInvestido) {
+        var lucro = Number(valorAtual || 0) - Number(totalInvestido || 0);
+        return {
+          lucro,
+          roi: Number(totalInvestido || 0) > 0 ? lucro / Number(totalInvestido) * 100 : 0
+        };
+      }
+      function progressoMeta(btc, metaBtc) {
+        var meta = Number(metaBtc || 0);
+        var saldo = Number(btc || 0);
+        if (!(meta > 0)) return { percent: 0, falta: 0, concluida: false };
+        return {
+          percent: Math.min(saldo / meta * 100, 100),
+          falta: Math.max(meta - saldo, 0),
+          concluida: saldo >= meta
+        };
+      }
+      function projetarPreco(btc, precoAtual, precoAlvo) {
+        var atual = Number(precoAtual), alvo = Number(precoAlvo);
+        return {
+          valorAtual: Number(btc || 0) * atual,
+          valorAlvo: Number(btc || 0) * alvo,
+          variacaoPercent: atual > 0 ? (alvo - atual) / atual * 100 : 0
+        };
+      }
+      function projetarAportes(btcAtual, aporteMensal, meses, precoAtual) {
+        var preco = Number(precoAtual);
+        var adicional = preco > 0 ? Number(aporteMensal || 0) * Number(meses || 0) / preco : 0;
+        return {
+          btcAdicional: adicional,
+          btcFinal: Number(btcAtual || 0) + adicional
+        };
+      }
+      function evolucaoPatrimonio(btc, historico, moeda) {
+        var pontos = (historico || []).map(function(h) {
+          var p = h && h[moeda];
+          return isFinite(p) && p > 0 ? { data: h.data, valor: Number(btc || 0) * Number(p) } : null;
+        }).filter(Boolean);
+        var variacao = null;
+        if (pontos.length >= 2 && pontos[0].valor > 0) {
+          var diff = pontos[pontos.length - 1].valor - pontos[0].valor;
+          variacao = { valor: diff, percent: diff / pontos[0].valor * 100 };
+        }
+        return { pontos, variacao };
+      }
+      function alertaAtingido(alerta, precos) {
+        if (!alerta || !precos) return null;
+        var atual = Number(precos[alerta.moeda]);
+        if (!(atual > 0)) return null;
+        return alerta.condicao === "acima" ? atual >= alerta.preco : atual <= alerta.preco;
+      }
       function precisaAtualizar(atualizadoEm, agora, ttl) {
         if (!atualizadoEm) return true;
         var t = Date.parse(atualizadoEm);
@@ -165,6 +269,14 @@ var require_core = __commonJS({
         precisaAtualizar,
         pygDaResposta,
         urlTaxaCambio,
+        totalOperacao,
+        totaisInvestimento,
+        lucroRoi,
+        progressoMeta,
+        projetarPreco,
+        projetarAportes,
+        evolucaoPatrimonio,
+        alertaAtingido,
         urlPrecos
       };
       global.NexusBtcCore = api;
@@ -263,7 +375,17 @@ var require_style = __commonJS({
       ".nxbtc-valores{grid-template-columns:repeat(2,minmax(0,1fr))}",
       ".nxbtc-linha input,.nxbtc-linha select{flex:1 1 100%}",
       ".nxbtc-tabela{font-size:.78em;white-space:nowrap}",
-      "}"
+      "}",
+      ".nxbtc-secao{margin-top:18px;border-top:1px solid var(--background-modifier-border);padding-top:14px}",
+      ".nxbtc-secao h3{margin:0;font-size:1em}",
+      ".nxbtc-secao .nxbtc-head h3{margin:0}",
+      ".nxbtc-sublabel{display:block;font-size:.85em;color:var(--text-muted);margin-top:12px}",
+      ".nxbtc-barra{height:10px;border-radius:5px;background:var(--background-secondary);",
+      "border:1px solid var(--background-modifier-border);overflow:hidden;margin-top:8px}",
+      ".nxbtc-barra-fill{height:100%;background:#f7931a;border-radius:5px;transition:width .3s}",
+      ".nxbtc-excluir{background:none;border:none;color:var(--text-muted);cursor:pointer;padding:4px 6px}",
+      ".nxbtc-excluir:hover{color:var(--text-error)}",
+      ".nxbtc-check{display:flex;align-items:center;gap:6px;margin-top:12px;font-size:12px;cursor:pointer}"
     ].join("\n");
   }
 });
@@ -273,6 +395,14 @@ var { Plugin, ItemView, Modal, Notice, requestUrl } = require("obsidian");
 var core = require_core();
 var CSS = require_style();
 var VIEW_TYPE = "nexus-bitcoin-view";
+function dataLocalHoje() {
+  const d = /* @__PURE__ */ new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+}
+function fmtPct(n) {
+  return (n >= 0 ? "+" : "") + Number(n || 0).toFixed(2).replace(".", ",") + "%";
+}
 var BitcoinModal = class extends Modal {
   constructor(app, plugin) {
     super(app);
@@ -342,12 +472,110 @@ var BitcoinModal = class extends Modal {
         atualizadoEm: this.plugin.dados.atualizadoEm,
         historico: this.plugin.dados.historico,
         amostras: this.plugin.dados.amostras,
-        mercado: this.plugin.dados.mercado
+        mercado: this.plugin.dados.mercado,
+        operacoes: this.plugin.dados.operacoes,
+        metaBtc: this.plugin.dados.metaBtc,
+        alerta: this.plugin.dados.alerta
       });
       this.plugin.salvar();
       this.plugin.atualizarViews();
       this.close();
       new Notice("Saldo de Bitcoin salvo: " + core.fmtBtc(this.plugin.dados.btc) + " BTC");
+    };
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+var CompraModal = class extends Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+  onOpen() {
+    const el = this.contentEl;
+    const d = this.plugin.dados;
+    el.createEl("h2", { text: "Registrar compra" });
+    el.createEl("p", {
+      text: "Lance uma compra para acompanhar pre\xE7o m\xE9dio, total investido e lucro/preju\xEDzo.",
+      cls: "nxbtc-desc"
+    });
+    el.createEl("label", { text: "Data da compra", cls: "nxbtc-label" });
+    this.campoData = el.createEl("input", { type: "date" });
+    this.campoData.value = dataLocalHoje();
+    this.unidade = d.unidade;
+    this.valorBtc = 0;
+    el.createEl("label", { text: "Quantidade em", cls: "nxbtc-label" });
+    const alternador = el.createDiv({ cls: "nxbtc-toggle" });
+    const btnBtc = alternador.createEl("button", { text: "BTC", type: "button" });
+    const btnSats = alternador.createEl("button", { text: "SATS", type: "button" });
+    this.labelQtd = el.createEl("label", { cls: "nxbtc-label" });
+    this.campoQtd = el.createEl("input", { type: "number", step: "0.00000001", min: "0" });
+    this.campoQtd.value = "0";
+    el.createEl("label", { text: "Moeda do pre\xE7o pago", cls: "nxbtc-label" });
+    this.campoMoeda = el.createEl("select");
+    core.MOEDAS.forEach((m) => {
+      this.campoMoeda.createEl("option", { value: m.id, text: m.id + " \u2014 " + m.locale });
+    });
+    this.campoMoeda.value = d.moeda;
+    el.createEl("label", { text: "Pre\xE7o pago por 1 BTC", cls: "nxbtc-label" });
+    this.campoPreco = el.createEl("input", { type: "number", step: "0.01", min: "0" });
+    if (d.precos && d.precos[d.moeda]) this.campoPreco.value = String(d.precos[d.moeda]);
+    this.dica = el.createDiv({ cls: "nxbtc-dica" });
+    this.dicaTotal = el.createDiv({ cls: "nxbtc-dica" });
+    const checkRow = el.createDiv({ cls: "nxbtc-check" });
+    this.campoSomar = checkRow.createEl("input", { type: "checkbox" });
+    checkRow.createEl("span", { text: " Somar esta quantidade ao saldo atual" });
+    const atualizar = () => {
+      btnBtc.classList.toggle("ativo", this.unidade === "BTC");
+      btnSats.classList.toggle("ativo", this.unidade === "SATS");
+      this.labelQtd.textContent = this.unidade === "SATS" ? "Quantidade em Satoshis (SATS)" : "Quantidade de Bitcoin (BTC)";
+      this.campoQtd.step = this.unidade === "SATS" ? "1" : "0.00000001";
+      this.dica.textContent = "Equivalente: " + (this.unidade === "SATS" ? core.fmtBtc(this.valorBtc) + " BTC" : core.fmtSats(core.btcParaSats(this.valorBtc)) + " sats");
+      const total = this.valorBtc * Number(this.campoPreco.value);
+      this.dicaTotal.textContent = total > 0 ? "Total pago: " + core.fmtFiat(total, this.campoMoeda.value) : "Total pago: \u2014";
+    };
+    const lerQtd = () => {
+      this.valorBtc = core.paraBtc(this.campoQtd.value, this.unidade);
+      atualizar();
+    };
+    this.campoQtd.addEventListener("input", lerQtd);
+    this.campoPreco.addEventListener("input", atualizar);
+    this.campoMoeda.addEventListener("change", atualizar);
+    const trocar = (nova) => {
+      this.valorBtc = core.paraBtc(this.campoQtd.value, this.unidade);
+      this.unidade = nova;
+      this.campoQtd.value = nova === "SATS" ? String(core.btcParaSats(this.valorBtc)) : String(this.valorBtc);
+      atualizar();
+    };
+    btnBtc.onclick = () => trocar("BTC");
+    btnSats.onclick = () => trocar("SATS");
+    atualizar();
+    const row = el.createDiv({ cls: "nxbtc-actions" });
+    row.createEl("button", { text: "Cancelar" }).onclick = () => this.close();
+    row.createEl("button", { text: "Salvar compra", cls: "mod-cta" }).onclick = () => {
+      const btc = core.paraBtc(this.campoQtd.value, this.unidade);
+      const precoUnit = Number(this.campoPreco.value);
+      if (!(btc > 0) || !(precoUnit > 0) || !this.campoData.value) {
+        new Notice("Confira a quantidade, o pre\xE7o e a data da compra.");
+        return;
+      }
+      const op = {
+        id: Date.now().toString(36) + Math.floor(Math.random() * 1e4),
+        data: this.campoData.value,
+        btc,
+        moeda: this.campoMoeda.value,
+        precoUnit
+      };
+      this.plugin.dados.operacoes.push(op);
+      this.plugin.dados.operacoes = this.plugin.dados.operacoes.slice(-120);
+      if (this.campoSomar.checked) {
+        this.plugin.dados.btc = Number(this.plugin.dados.btc || 0) + btc;
+      }
+      this.plugin.salvar();
+      this.plugin.atualizarViews();
+      this.close();
+      new Notice("Compra registrada: " + core.fmtBtc(btc) + " BTC");
     };
   }
   onClose() {
@@ -372,11 +600,17 @@ var BitcoinView = class extends ItemView {
   async onOpen() {
     this.contentEl.addClass("nexus-bitcoin-view");
     if (typeof ResizeObserver !== "undefined") {
-      this.resizeObs = new ResizeObserver(() => this.desenharGrafico());
+      this.resizeObs = new ResizeObserver(() => {
+        this.desenharGrafico();
+        this.desenharEvolucao();
+      });
       this.resizeObs.observe(this.contentEl);
       this.register(() => this.resizeObs.disconnect());
     }
-    this.registerDomEvent(window, "resize", () => this.desenharGrafico());
+    this.registerDomEvent(window, "resize", () => {
+      this.desenharGrafico();
+      this.desenharEvolucao();
+    });
     this.render();
     await this.plugin.buscarPrecos(false);
     this.render();
@@ -396,11 +630,69 @@ var BitcoinView = class extends ItemView {
     const d = this.plugin.dados;
     const valorAtual = el.querySelector("#nxbtc-valor");
     const preservado = valorAtual ? valorAtual.value : "";
+    const lerPreservado = (sel) => {
+      const n = el.querySelector(sel);
+      return n ? n.value : "";
+    };
+    const pAlvo = lerPreservado("#nxbtc-alvo-preco");
+    const pAporte = lerPreservado("#nxbtc-aporte-valor");
+    const pMeses = lerPreservado("#nxbtc-aporte-meses");
+    const pAlerta = lerPreservado("#nxbtc-alerta-preco");
+    const pMeta = this.unidadeAnterior && this.unidadeAnterior !== d.unidade ? "" : lerPreservado("#nxbtc-meta-valor");
+    this.unidadeAnterior = d.unidade;
     const saldo = core.formatarSaldo(d.btc, d.unidade);
     const valores = core.converterFiat(d.btc, d.precos);
     const atualizado = d.atualizadoEm ? new Date(d.atualizadoEm).toLocaleString("pt-BR") : "ainda sem cota\xE7\xE3o";
     const historico = (d.historico || []).slice().reverse().slice(0, 10);
     const m = d.mercado || {};
+    const pref = d.moeda;
+    const kpi = (titulo, conteudo, classe) => '<div class="nxbtc-kpi"><span>' + titulo + "</span><b" + (classe ? ' class="' + classe + '"' : "") + ">" + conteudo + "</b></div>";
+    const invest = core.totaisInvestimento(d.operacoes, d.precos, pref);
+    const lr = valores[pref] != null && invest.totalBtc > 0 ? core.lucroRoi(valores[pref], invest.totalInvestido) : null;
+    const ops = (d.operacoes || []).slice().reverse().slice(0, 10);
+    const meta = core.progressoMeta(d.btc, d.metaBtc || 0);
+    const metaFmt = core.formatarSaldo(d.metaBtc || 0, d.unidade);
+    const faltaFmt = core.formatarSaldo(meta.falta, d.unidade);
+    const evo = this.evolucaoAtual();
+    const alerta = d.alerta || null;
+    const alertaPrecoAtual = alerta && d.precos ? d.precos[alerta.moeda] : null;
+    const alertaAtingiu = core.alertaAtingido(alerta, d.precos);
+    const investSec = [
+      '<div class="nxbtc-secao"><div class="nxbtc-head"><h3>Acompanhamento do investimento</h3>',
+      '<div class="nxbtc-botoes"><button data-nxbtc="compra">\uFF0B Compra</button></div></div>',
+      invest.totalBtc > 0 && lr ? '<div class="nxbtc-mercado">' + kpi("Total investido", core.fmtFiat(invest.totalInvestido, pref)) + kpi("Pre\xE7o m\xE9dio", core.fmtFiat(invest.precoMedio, pref) + " / BTC") + kpi("Lucro / preju\xEDzo", core.fmtFiat(lr.lucro, pref), lr.lucro >= 0 ? "up" : "down") + kpi("ROI sobre o investido", fmtPct(lr.roi), lr.roi >= 0 ? "up" : "down") + '</div><div class="nxbtc-dica">' + core.fmtBtc(invest.totalBtc) + " BTC em compras registradas \xB7 " + (d.operacoes || []).length + " lan\xE7amento(s) \xB7 valores na moeda preferida (" + pref + ')</div><div class="nxbtc-tabela-wrap"><table class="nxbtc-tabela"><tr><th>Data</th><th>Qtd</th><th>Pre\xE7o pago</th><th>Total</th><th></th></tr>' + ops.map((op) => "<tr><td>" + op.data.split("-").reverse().join("/") + "</td><td>" + core.fmtBtc(op.btc) + " BTC</td><td>" + core.fmtFiat(op.precoUnit, op.moeda) + "</td><td>" + core.fmtFiat(core.totalOperacao(op), op.moeda) + '</td><td><button class="nxbtc-excluir" data-nxbtc="excluir-op" data-id="' + op.id + '" title="Remover compra">\u2715</button></td></tr>').join("") + "</table></div>" : '<div class="nxbtc-vazio">Nenhuma compra registrada ainda. Toque em \uFF0B Compra para lan\xE7ar uma compra e acompanhar pre\xE7o m\xE9dio, total investido e lucro.</div>',
+      "</div>"
+    ].join("");
+    const projSec = [
+      '<div class="nxbtc-secao"><h3>Proje\xE7\xE3o e metas</h3>',
+      (d.metaBtc || 0) > 0 ? '<div class="nxbtc-dica">Meta: <b>' + metaFmt.valor + " " + metaFmt.unidade + "</b> (" + metaFmt.outro + " " + metaFmt.outraUnidade + ')</div><div class="nxbtc-barra"><div class="nxbtc-barra-fill" style="width:' + meta.percent.toFixed(1) + '%"></div></div><div class="nxbtc-dica">' + meta.percent.toFixed(1).replace(".", ",") + "% da meta" + (meta.concluida ? " \xB7 meta atingida!" : " \xB7 faltam " + faltaFmt.valor + " " + faltaFmt.unidade + " (" + faltaFmt.outro + " " + faltaFmt.outraUnidade + ")") + "</div>" : '<div class="nxbtc-vazio">Sem meta definida. Salve uma meta em ' + d.unidade + " para acompanhar o progresso.</div>",
+      '<div class="nxbtc-linha"><input id="nxbtc-meta-valor" type="number" min="0" step="' + (d.unidade === "SATS" ? "1" : "0.00000001") + '" placeholder="Meta em ' + d.unidade + '"><button data-nxbtc="salvar-meta">Salvar meta</button>' + ((d.metaBtc || 0) > 0 ? '<button data-nxbtc="limpar-meta">Limpar</button>' : "") + "</div>",
+      '<label class="nxbtc-sublabel">Se o BTC chegar a\u2026 (' + pref + " por BTC)</label>",
+      '<div class="nxbtc-linha"><input id="nxbtc-alvo-preco" type="number" min="0" step="0.01" placeholder="Ex.: 600000"><button data-nxbtc="simular">Simular</button></div>',
+      '<div id="nxbtc-projecao-resultado" class="nxbtc-resultado">\u2014</div>',
+      '<label class="nxbtc-sublabel">Aportes mensais mantendo a cota\xE7\xE3o de hoje</label>',
+      '<div class="nxbtc-linha"><input id="nxbtc-aporte-valor" type="number" min="0" step="0.01" placeholder="Aporte em ' + pref + '"><input id="nxbtc-aporte-meses" type="number" min="1" step="1" value="12" placeholder="Meses"><button data-nxbtc="simular">Simular</button></div>',
+      '<div id="nxbtc-aportes-resultado" class="nxbtc-resultado">\u2014</div>',
+      "</div>"
+    ].join("");
+    const evoSec = [
+      '<div class="nxbtc-secao"><h3>Evolu\xE7\xE3o do patrim\xF4nio</h3>',
+      evo.pontos.length >= 2 && evo.variacao ? '<div class="nxbtc-mercado">' + kpi(
+        "Valor no in\xEDcio (" + evo.pontos[0].data.split("-").reverse().join("/") + ")",
+        core.fmtFiat(evo.pontos[0].valor, evo.moeda)
+      ) + kpi(
+        "Varia\xE7\xE3o no per\xEDodo",
+        fmtPct(evo.variacao.percent) + " (" + core.fmtFiat(evo.variacao.valor, evo.moeda) + ")",
+        evo.variacao.valor >= 0 ? "up" : "down"
+      ) + '</div><div class="nxbtc-grafico-wrap"><canvas id="nxbtc-evolucao" height="140"></canvas></div><div class="nxbtc-dica">Calculada sobre o seu saldo atual de ' + core.fmtBtc(d.btc) + " BTC aplicado \xE0 cota\xE7\xE3o di\xE1ria registrada (" + evo.moeda + ").</div>" : '<div class="nxbtc-vazio">A evolu\xE7\xE3o aparece com alguns dias de cota\xE7\xE3o registrada.</div>',
+      "</div>"
+    ].join("");
+    const alertaSec = [
+      '<div class="nxbtc-secao"><h3>Alerta de cota\xE7\xE3o</h3>',
+      alerta ? '<div class="nxbtc-dica">Ativo: avisar ' + (alerta.condicao === "acima" ? "se o BTC ficar acima de " : "se o BTC ficar em ou abaixo de ") + "<b>" + core.fmtFiat(alerta.preco, alerta.moeda) + " (" + alerta.moeda + ")</b>" + (alertaPrecoAtual != null ? " \xB7 agora: " + core.fmtFiat(alertaPrecoAtual, alerta.moeda) + (alertaAtingiu ? " \xB7 <b>atingido!</b>" : "") : "") + "</div>" : '<div class="nxbtc-dica">Nenhum alerta ativo. O alerta usa a moeda preferida (' + pref + ") e avisa uma vez quando a cota\xE7\xE3o atingir o valor.</div>",
+      '<div class="nxbtc-linha"><select id="nxbtc-alerta-cond"><option value="acima"' + (alerta && alerta.condicao === "acima" ? " selected" : "") + '>Acima de</option><option value="abaixo"' + (alerta && alerta.condicao === "abaixo" ? " selected" : "") + '>Em ou abaixo de</option></select><input id="nxbtc-alerta-preco" type="number" min="0" step="0.01" placeholder="Pre\xE7o em ' + pref + '" value="' + (alerta ? String(alerta.preco) : "") + '"><button data-nxbtc="salvar-alerta">Ativar alerta</button>' + (alerta ? '<button data-nxbtc="remover-alerta">Remover</button>' : "") + "</div>",
+      "</div>"
+    ].join("");
     el.innerHTML = [
       '<div class="nxbtc-view">',
       '<div class="nxbtc-head"><div class="nxbtc-titulo">',
@@ -451,6 +743,10 @@ var BitcoinView = class extends ItemView {
       "</select>",
       '<button data-nxbtc="converter">Calcular</button>',
       '</div><div id="nxbtc-resultado" class="nxbtc-resultado">\u2014</div></div>',
+      investSec,
+      projSec,
+      evoSec,
+      alertaSec,
       '<div class="nxbtc-relatorio"><h3>Acompanhamento da cota\xE7\xE3o</h3>',
       historico.length ? '<div class="nxbtc-tabela-wrap"><table class="nxbtc-tabela"><tr><th>Data</th>' + core.MOEDAS.map((x) => "<th>" + x.id + "</th>").join("") + "</tr>" + historico.map((h) => "<tr><td>" + h.data.split("-").reverse().join("/") + "</td>" + core.MOEDAS.map((x) => "<td>" + (h[x.id] == null ? "\u2014" : core.fmtFiat(h[x.id], x.id)) + "</td>").join("") + "</tr>").join("") + "</table></div>" : '<div class="nxbtc-vazio">Sem hist\xF3rico \u2014 use \u21BB Atualizar para come\xE7ar.</div>',
       "</div>",
@@ -461,7 +757,19 @@ var BitcoinView = class extends ItemView {
     ].join("");
     const campo = el.querySelector("#nxbtc-valor");
     if (campo && preservado) campo.value = preservado;
-    requestAnimationFrame(() => this.desenharGrafico());
+    const restaurar = (sel, val) => {
+      const n = el.querySelector(sel);
+      if (n && val) n.value = val;
+    };
+    restaurar("#nxbtc-meta-valor", pMeta);
+    restaurar("#nxbtc-alvo-preco", pAlvo);
+    restaurar("#nxbtc-aporte-valor", pAporte);
+    restaurar("#nxbtc-aporte-meses", pMeses);
+    restaurar("#nxbtc-alerta-preco", pAlerta);
+    requestAnimationFrame(() => {
+      this.desenharGrafico();
+      this.desenharEvolucao();
+    });
     el.onclick = (ev) => {
       const b = ev.target.closest("[data-nxbtc]");
       if (!b) return;
@@ -482,12 +790,47 @@ var BitcoinView = class extends ItemView {
         });
       }
       if (act === "converter") this.converter();
+      if (act === "compra") new CompraModal(this.app, this.plugin).open();
+      if (act === "excluir-op") {
+        const id = b.getAttribute("data-id");
+        this.plugin.dados.operacoes = (this.plugin.dados.operacoes || []).filter((op) => op.id !== id);
+        this.plugin.salvar();
+        this.render();
+        new Notice("Compra removida.");
+      }
+      if (act === "salvar-meta") this.salvarMeta();
+      if (act === "limpar-meta") {
+        this.plugin.dados.metaBtc = 0;
+        this.plugin.salvar();
+        this.render();
+        new Notice("Meta removida.");
+      }
+      if (act === "simular") this.simularProjecao();
+      if (act === "salvar-alerta") this.salvarAlerta();
+      if (act === "remover-alerta") {
+        this.plugin.dados.alerta = null;
+        this.plugin.alertaAvisado = false;
+        this.plugin.salvar();
+        this.render();
+        new Notice("Alerta removido.");
+      }
     };
     if (campo) {
       campo.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter") this.converter();
       });
     }
+    const enter = (sel, fn) => {
+      const n = el.querySelector(sel);
+      if (n) n.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") fn();
+      });
+    };
+    enter("#nxbtc-meta-valor", () => this.salvarMeta());
+    enter("#nxbtc-alvo-preco", () => this.simularProjecao());
+    enter("#nxbtc-aporte-valor", () => this.simularProjecao());
+    enter("#nxbtc-aporte-meses", () => this.simularProjecao());
+    enter("#nxbtc-alerta-preco", () => this.salvarAlerta());
   }
   converter() {
     const el = this.contentEl;
@@ -502,6 +845,131 @@ var BitcoinView = class extends ItemView {
       return;
     }
     out.innerHTML = "<b>" + core.fmtBtc(btc) + " BTC</b> \xB7 " + core.fmtSats(core.btcParaSats(btc)) + " sats";
+  }
+  evolucaoAtual() {
+    const d = this.plugin.dados;
+    let evo = core.evolucaoPatrimonio(d.btc, d.historico, d.moeda);
+    let moeda = d.moeda;
+    if (evo.pontos.length < 2) {
+      const alt = core.evolucaoPatrimonio(d.btc, d.historico, "BRL");
+      if (alt.pontos.length >= 2) {
+        evo = alt;
+        moeda = "BRL";
+      }
+    }
+    return { pontos: evo.pontos, variacao: evo.variacao, moeda };
+  }
+  simularProjecao() {
+    const el = this.contentEl;
+    const d = this.plugin.dados;
+    const pref = d.moeda;
+    const precoAtual = d.precos && d.precos[pref];
+    const outP = el.querySelector("#nxbtc-projecao-resultado");
+    const outA = el.querySelector("#nxbtc-aportes-resultado");
+    if (!outP || !outA) return;
+    const alvo = Number(el.querySelector("#nxbtc-alvo-preco").value);
+    if (precoAtual && alvo > 0) {
+      const r = core.projetarPreco(d.btc, precoAtual, alvo);
+      outP.innerHTML = "<b>" + core.fmtFiat(r.valorAlvo, pref) + "</b> (" + fmtPct(r.variacaoPercent) + " vs hoje \xB7 hoje: " + core.fmtFiat(r.valorAtual, pref) + ")";
+    } else {
+      outP.textContent = "Informe um pre\xE7o-alvo v\xE1lido, com a cota\xE7\xE3o atualizada.";
+    }
+    const aporte = Number(el.querySelector("#nxbtc-aporte-valor").value);
+    const meses = Number(el.querySelector("#nxbtc-aporte-meses").value);
+    if (precoAtual && aporte > 0 && meses > 0) {
+      const r = core.projetarAportes(d.btc, aporte, meses, precoAtual);
+      outA.innerHTML = "Em " + meses + " meses: +" + core.fmtBtc(r.btcAdicional) + " BTC (" + core.fmtSats(core.btcParaSats(r.btcAdicional)) + " sats) \u2192 saldo projetado <b>" + core.fmtBtc(r.btcFinal) + " BTC</b> \xB7 " + core.fmtFiat(r.btcFinal * precoAtual, pref) + " pela cota\xE7\xE3o de hoje.";
+    } else {
+      outA.textContent = "Informe aporte e meses v\xE1lidos, com a cota\xE7\xE3o atualizada.";
+    }
+  }
+  salvarMeta() {
+    const campo = this.contentEl.querySelector("#nxbtc-meta-valor");
+    if (!campo) return;
+    const valor = Number(campo.value);
+    if (!(valor > 0)) {
+      new Notice("Informe uma meta v\xE1lida em " + this.plugin.dados.unidade + ".");
+      return;
+    }
+    this.plugin.dados.metaBtc = core.paraBtc(valor, this.plugin.dados.unidade);
+    this.plugin.salvar();
+    this.render();
+    new Notice("Meta salva: " + core.fmtBtc(this.plugin.dados.metaBtc) + " BTC");
+  }
+  salvarAlerta() {
+    const el = this.contentEl;
+    const condEl = el.querySelector("#nxbtc-alerta-cond");
+    const preco = Number(el.querySelector("#nxbtc-alerta-preco").value);
+    if (!condEl || !(preco > 0)) {
+      new Notice("Informe um pre\xE7o v\xE1lido para o alerta.");
+      return;
+    }
+    this.plugin.dados.alerta = {
+      condicao: condEl.value,
+      preco,
+      moeda: this.plugin.dados.moeda
+    };
+    this.plugin.alertaAvisado = false;
+    this.plugin.salvar();
+    this.plugin.verificarAlerta(this.plugin.dados.precos);
+    this.render();
+    new Notice("Alerta ativado: avisar quando o BTC ficar " + (condEl.value === "acima" ? "acima de " : "em ou abaixo de ") + core.fmtFiat(preco, this.plugin.dados.moeda));
+  }
+  desenharEvolucao() {
+    const canvas = this.contentEl.querySelector("#nxbtc-evolucao");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const evo = this.evolucaoAtual();
+    const pontos = evo.pontos;
+    const largura = Math.max(canvas.clientWidth || 0, 280);
+    const altura = 140;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = largura * dpr;
+    canvas.height = altura * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, largura, altura);
+    ctx.strokeStyle = "rgba(128,128,128,.18)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, altura / 2);
+    ctx.lineTo(largura, altura / 2);
+    ctx.stroke();
+    if (pontos.length < 2) {
+      ctx.fillStyle = "rgba(150,150,150,.8)";
+      ctx.font = "12px sans-serif";
+      ctx.fillText("Evolu\xE7\xE3o aparece com alguns dias de cota\xE7\xE3o registrada.", 10, altura / 2);
+      return;
+    }
+    const valores = pontos.map((p) => p.valor);
+    const min = Math.min.apply(null, valores);
+    const max = Math.max.apply(null, valores);
+    const faixa = max - min || 1;
+    const pad = 10;
+    const x = (i) => pad + i * (largura - pad * 2) / (pontos.length - 1);
+    const y = (v) => altura - pad - (v - min) / faixa * (altura - pad * 2);
+    const grad = ctx.createLinearGradient(0, 0, 0, altura);
+    grad.addColorStop(0, "rgba(247,147,26,.35)");
+    grad.addColorStop(1, "rgba(247,147,26,0)");
+    ctx.beginPath();
+    ctx.moveTo(x(0), altura);
+    pontos.forEach((p, i) => ctx.lineTo(x(i), y(p.valor)));
+    ctx.lineTo(x(pontos.length - 1), altura);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.beginPath();
+    pontos.forEach((p, i) => {
+      if (i === 0) ctx.moveTo(x(i), y(p.valor));
+      else ctx.lineTo(x(i), y(p.valor));
+    });
+    ctx.strokeStyle = "#f7931a";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = "rgba(150,150,150,.9)";
+    ctx.font = "10px sans-serif";
+    ctx.fillText(core.fmtFiat(max, evo.moeda), 8, 12);
+    ctx.fillText(core.fmtFiat(min, evo.moeda), 8, altura - 4);
   }
   desenharGrafico() {
     const canvas = this.contentEl.querySelector("#nxbtc-grafico");
@@ -581,6 +1049,12 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
       name: "Bitcoin \u2014 adicionar saldo",
       callback: () => new BitcoinModal(this.app, this).open()
     });
+    this.addCommand({
+      id: "nexus-bitcoin-compra",
+      name: "Bitcoin \u2014 registrar compra",
+      callback: () => new CompraModal(this.app, this).open()
+    });
+    this.alertaAvisado = false;
     this.injetarEstilo();
     this.app.workspace.onLayoutReady(() => this.adicionarMenuNexus());
   }
@@ -660,6 +1134,7 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
       this.dados.atualizadoEm = (/* @__PURE__ */ new Date()).toISOString();
       const mercado = core.mercadoDaResposta(r.json);
       if (mercado) this.dados.mercado = mercado;
+      this.verificarAlerta(precos);
       this.dados.amostras.push({
         t: this.dados.atualizadoEm,
         BRL: precos.BRL,
@@ -688,6 +1163,20 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
       this.atualizarViews();
     } catch (e) {
     }
+  }
+  verificarAlerta(precos) {
+    const alerta = this.dados.alerta;
+    if (!alerta) {
+      this.alertaAvisado = false;
+      return;
+    }
+    const atingiu = core.alertaAtingido(alerta, precos);
+    if (atingiu == null) return;
+    if (atingiu && !this.alertaAvisado) {
+      this.alertaAvisado = true;
+      new Notice("Alerta Bitcoin: cota\xE7\xE3o de " + core.fmtFiat(precos[alerta.moeda], alerta.moeda) + " atingiu seu alerta de " + (alerta.condicao === "acima" ? "acima de " : "em ou abaixo de ") + core.fmtFiat(alerta.preco, alerta.moeda) + " (" + alerta.moeda + ").", 1e4);
+    }
+    if (!atingiu) this.alertaAvisado = false;
   }
   atualizarViews() {
     this.app.workspace.getLeavesOfType(VIEW_TYPE).forEach((folha) => {
