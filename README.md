@@ -22,6 +22,7 @@ Requer o Nexus Hub instalado e ativo. O plugin cria a aba **₿ Bitcoin** (view 
 - **Projeção e metas:** meta em BTC/SATS com barra de progresso; simulador de preço-alvo ("se o BTC chegar a...") e de aportes mensais mantendo a cotação de hoje.
 - **Evolução do patrimônio:** valor da reserva ao longo dos dias registrados, com variação no período e gráfico próprio.
 - **Alerta de cotação:** defina acima/abaixo de um preço na moeda preferida e o plugin avisa uma vez quando a cotação atingir o valor.
+- **Lançamento a partir do Nexus Hub:** no modal **Adicionar Transação** original, o plugin injeta *"É transação em Bitcoin"* com seletor BTC/SATS. Marcado, o campo Valor é lido na unidade escolhida: **Receita soma** esse BTC ao saldo (recebimento) e **Despesa diminui** (saída/gasto), registrando no acompanhamento; o valor salvo no Nexus Hub é convertido para o equivalente em R$ para não quebrar os totais dele. Excluir a transação no Nexus Hub desfaz o movimento. O bundle do Nexus Hub não é modificado.
 - Cotação via CoinGecko ao abrir, com cache de 15 minutos; botão **↻ Atualizar** força a atualização. Enquanto a aba está aberta, atualiza sozinha a cada 60 s. Sem internet, mantém o último valor salvo.
 - Comandos: **Abrir Bitcoin**, **Bitcoin — adicionar saldo** e **Bitcoin — registrar compra**.
 
@@ -35,4 +36,4 @@ O saldo fica em `data.json` do próprio plugin, nunca no GitHub. Nenhum dado é 
 
 ## Versão
 
-v1.4.0 — acompanhamento do investimento, projeção e metas, evolução do patrimônio e alerta de cotação.
+v1.6.0 — lançamento em BTC/SATS a partir do Adicionar Transação do Nexus Hub (receita soma, despesa subtrai no saldo).

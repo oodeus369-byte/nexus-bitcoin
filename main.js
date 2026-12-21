@@ -49,6 +49,8 @@ var require_core = __commonJS({
           }).map(function(op, i) {
             return {
               id: String(op.id || "op" + i),
+              txId: op.txId ? String(op.txId) : null,
+              tipo: op.tipo === "recebimento" || op.tipo === "saida" ? op.tipo : "compra",
               data: op.data,
               btc: Number(op.btc),
               moeda: MOEDAS.some(function(m) {
@@ -169,26 +171,34 @@ var require_core = __commonJS({
         var pref = MOEDAS.some(function(m) {
           return m.id === moedaPref;
         }) ? moedaPref : "BRL";
-        var totalBtc = 0, totalInvestido = 0;
-        (operacoes || []).forEach(function(op) {
-          totalBtc += Number(op.btc || 0);
+        function emPref(op) {
           var total = totalOperacao(op);
-          if (op.moeda === pref) {
-            totalInvestido += total;
-          } else {
-            var precoOp = precos && precos[op.moeda];
-            var precoPref = precos && precos[pref];
-            if (isFinite(precoOp) && precoOp > 0 && isFinite(precoPref) && precoPref > 0) {
-              totalInvestido += total * (precoPref / precoOp);
-            } else {
-              totalInvestido += total;
-            }
+          if (op.moeda === pref) return total;
+          var precoOp = precos && precos[op.moeda];
+          var precoPref = precos && precos[pref];
+          return isFinite(precoOp) && precoOp > 0 && isFinite(precoPref) && precoPref > 0 ? total * (precoPref / precoOp) : total;
+        }
+        var totalBtc = 0, totalInvestido = 0, totalSaidaBtc = 0, lucroRealizado = 0;
+        (operacoes || []).forEach(function(op) {
+          if (op.tipo === "saida") {
+            totalSaidaBtc += Number(op.btc || 0);
+            return;
           }
+          totalBtc += Number(op.btc || 0);
+          totalInvestido += emPref(op);
+        });
+        var precoMedio = totalBtc > 0 ? totalInvestido / totalBtc : 0;
+        (operacoes || []).forEach(function(op) {
+          if (op.tipo !== "saida") return;
+          lucroRealizado += emPref(op) - Number(op.btc || 0) * precoMedio;
         });
         return {
           totalBtc,
           totalInvestido,
-          precoMedio: totalBtc > 0 ? totalInvestido / totalBtc : 0
+          precoMedio,
+          totalSaidaBtc,
+          lucroRealizado,
+          holdingsBtc: Math.max(totalBtc - totalSaidaBtc, 0)
         };
       }
       function lucroRoi(valorAtual, totalInvestido) {
@@ -242,6 +252,57 @@ var require_core = __commonJS({
         if (!(atual > 0)) return null;
         return alerta.condicao === "acima" ? atual >= alerta.preco : atual <= alerta.preco;
       }
+      function operacaoDeTransacao(tx, btc, id) {
+        var qtd = Number(btc);
+        var total = Number(tx && tx.amount);
+        if (!tx || tx.type !== "expense" || !(qtd > 0) || !(total > 0)) return null;
+        return {
+          id: String(id || "tx_" + tx.id),
+          txId: String(tx.id),
+          tipo: "compra",
+          data: tx.date,
+          btc: qtd,
+          moeda: "BRL",
+          precoUnit: total / qtd
+        };
+      }
+      function removerOperacoesExcluidas(operacoes, idsAtuais) {
+        var atuais = {};
+        (idsAtuais || []).forEach(function(id) {
+          atuais[String(id)] = true;
+        });
+        return (operacoes || []).filter(function(op) {
+          return !(op.txId && !atuais[String(op.txId)]);
+        });
+      }
+      function sincronizarOperacao(op, tx) {
+        if (!op || !tx || !op.txId || String(op.txId) !== String(tx.id)) return op;
+        var total = Number(tx.amount);
+        if (!(total > 0) || !(Number(op.btc) > 0)) return op;
+        return {
+          id: op.id,
+          txId: op.txId,
+          tipo: op.tipo || "compra",
+          data: tx.date || op.data,
+          btc: Number(op.btc),
+          moeda: op.moeda,
+          precoUnit: total / Number(op.btc)
+        };
+      }
+      function operacaoDeMovimento(tx, btc, precoBrlUnit, id) {
+        var qtd = Number(btc);
+        var preco = Number(precoBrlUnit);
+        if (!tx || !(qtd > 0) || !(preco > 0)) return null;
+        return {
+          id: String(id || "tx_" + tx.id),
+          txId: String(tx.id),
+          tipo: tx.type === "income" ? "recebimento" : "saida",
+          data: tx.date,
+          btc: qtd,
+          moeda: "BRL",
+          precoUnit: preco
+        };
+      }
       function precisaAtualizar(atualizadoEm, agora, ttl) {
         if (!atualizadoEm) return true;
         var t = Date.parse(atualizadoEm);
@@ -277,6 +338,10 @@ var require_core = __commonJS({
         projetarAportes,
         evolucaoPatrimonio,
         alertaAtingido,
+        operacaoDeTransacao,
+        removerOperacoesExcluidas,
+        sincronizarOperacao,
+        operacaoDeMovimento,
         urlPrecos
       };
       global.NexusBtcCore = api;
@@ -385,7 +450,10 @@ var require_style = __commonJS({
       ".nxbtc-barra-fill{height:100%;background:#f7931a;border-radius:5px;transition:width .3s}",
       ".nxbtc-excluir{background:none;border:none;color:var(--text-muted);cursor:pointer;padding:4px 6px}",
       ".nxbtc-excluir:hover{color:var(--text-error)}",
-      ".nxbtc-check{display:flex;align-items:center;gap:6px;margin-top:12px;font-size:12px;cursor:pointer}"
+      ".nxbtc-check{display:flex;align-items:center;gap:6px;margin-top:12px;font-size:12px;cursor:pointer}",
+      ".nxbtc-injecao-transacao{margin-top:12px;border-top:1px solid var(--background-modifier-border);padding-top:10px}",
+      ".nxbtc-injecao-transacao input[type=number]{width:100%;padding:6px;border-radius:6px;",
+      "border:1px solid var(--background-modifier-border);background:var(--background-secondary);color:var(--text-normal)}"
     ].join("\n");
   }
 });
@@ -562,6 +630,7 @@ var CompraModal = class extends Modal {
       }
       const op = {
         id: Date.now().toString(36) + Math.floor(Math.random() * 1e4),
+        tipo: "compra",
         data: this.campoData.value,
         btc,
         moeda: this.campoMoeda.value,
@@ -648,7 +717,8 @@ var BitcoinView = class extends ItemView {
     const pref = d.moeda;
     const kpi = (titulo, conteudo, classe) => '<div class="nxbtc-kpi"><span>' + titulo + "</span><b" + (classe ? ' class="' + classe + '"' : "") + ">" + conteudo + "</b></div>";
     const invest = core.totaisInvestimento(d.operacoes, d.precos, pref);
-    const lr = valores[pref] != null && invest.totalBtc > 0 ? core.lucroRoi(valores[pref], invest.totalInvestido) : null;
+    const precoPref = d.precos && d.precos[pref];
+    const lr = precoPref != null && invest.totalInvestido > 0 ? core.lucroRoi(invest.holdingsBtc * precoPref, invest.precoMedio * invest.holdingsBtc) : null;
     const ops = (d.operacoes || []).slice().reverse().slice(0, 10);
     const meta = core.progressoMeta(d.btc, d.metaBtc || 0);
     const metaFmt = core.formatarSaldo(d.metaBtc || 0, d.unidade);
@@ -660,7 +730,11 @@ var BitcoinView = class extends ItemView {
     const investSec = [
       '<div class="nxbtc-secao"><div class="nxbtc-head"><h3>Acompanhamento do investimento</h3>',
       '<div class="nxbtc-botoes"><button data-nxbtc="compra">\uFF0B Compra</button></div></div>',
-      invest.totalBtc > 0 && lr ? '<div class="nxbtc-mercado">' + kpi("Total investido", core.fmtFiat(invest.totalInvestido, pref)) + kpi("Pre\xE7o m\xE9dio", core.fmtFiat(invest.precoMedio, pref) + " / BTC") + kpi("Lucro / preju\xEDzo", core.fmtFiat(lr.lucro, pref), lr.lucro >= 0 ? "up" : "down") + kpi("ROI sobre o investido", fmtPct(lr.roi), lr.roi >= 0 ? "up" : "down") + '</div><div class="nxbtc-dica">' + core.fmtBtc(invest.totalBtc) + " BTC em compras registradas \xB7 " + (d.operacoes || []).length + " lan\xE7amento(s) \xB7 valores na moeda preferida (" + pref + ')</div><div class="nxbtc-tabela-wrap"><table class="nxbtc-tabela"><tr><th>Data</th><th>Qtd</th><th>Pre\xE7o pago</th><th>Total</th><th></th></tr>' + ops.map((op) => "<tr><td>" + op.data.split("-").reverse().join("/") + "</td><td>" + core.fmtBtc(op.btc) + " BTC</td><td>" + core.fmtFiat(op.precoUnit, op.moeda) + "</td><td>" + core.fmtFiat(core.totalOperacao(op), op.moeda) + '</td><td><button class="nxbtc-excluir" data-nxbtc="excluir-op" data-id="' + op.id + '" title="Remover compra">\u2715</button></td></tr>').join("") + "</table></div>" : '<div class="nxbtc-vazio">Nenhuma compra registrada ainda. Toque em \uFF0B Compra para lan\xE7ar uma compra e acompanhar pre\xE7o m\xE9dio, total investido e lucro.</div>',
+      (invest.totalBtc > 0 || invest.totalSaidaBtc > 0) && lr ? '<div class="nxbtc-mercado">' + kpi("Total investido", core.fmtFiat(invest.totalInvestido, pref)) + kpi("Pre\xE7o m\xE9dio", core.fmtFiat(invest.precoMedio, pref) + " / BTC") + kpi("Lucro na posi\xE7\xE3o", core.fmtFiat(lr.lucro, pref), lr.lucro >= 0 ? "up" : "down") + kpi("ROI da posi\xE7\xE3o", fmtPct(lr.roi), lr.roi >= 0 ? "up" : "down") + (invest.totalSaidaBtc > 0 ? kpi(
+        "Realizado em sa\xEDdas",
+        core.fmtFiat(invest.lucroRealizado, pref),
+        invest.lucroRealizado >= 0 ? "up" : "down"
+      ) : "") + '</div><div class="nxbtc-dica">' + core.fmtBtc(invest.totalBtc) + " BTC comprados/recebidos \xB7 " + core.fmtBtc(invest.totalSaidaBtc) + " BTC em sa\xEDdas \xB7 " + (d.operacoes || []).length + " lan\xE7amento(s) \xB7 valores na moeda preferida (" + pref + ')</div><div class="nxbtc-tabela-wrap"><table class="nxbtc-tabela"><tr><th>Data</th><th>Tipo</th><th>Qtd</th><th>Pre\xE7o</th><th>Total</th><th></th></tr>' + ops.map((op) => "<tr><td>" + op.data.split("-").reverse().join("/") + (op.txId ? " \xB7 Hub" : "") + "</td><td>" + (op.tipo === "saida" ? "Sa\xEDda" : op.tipo === "recebimento" ? "Recebimento" : "Compra") + "</td><td>" + core.fmtBtc(op.btc) + " BTC</td><td>" + core.fmtFiat(op.precoUnit, op.moeda) + "</td><td>" + core.fmtFiat(core.totalOperacao(op), op.moeda) + '</td><td><button class="nxbtc-excluir" data-nxbtc="excluir-op" data-id="' + op.id + '" title="Remover lan\xE7amento">\u2715</button></td></tr>').join("") + "</table></div>" : '<div class="nxbtc-vazio">Nenhuma compra registrada ainda. Toque em \uFF0B Compra para lan\xE7ar uma compra e acompanhar pre\xE7o m\xE9dio, total investido e lucro.</div>',
       "</div>"
     ].join("");
     const projSec = [
@@ -1056,7 +1130,10 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
     });
     this.alertaAvisado = false;
     this.injetarEstilo();
-    this.app.workspace.onLayoutReady(() => this.adicionarMenuNexus());
+    this.app.workspace.onLayoutReady(() => {
+      this.adicionarMenuNexus();
+      this.iniciarSincroniaNexus();
+    });
   }
   async ativar() {
     const existentes = this.app.workspace.getLeavesOfType(VIEW_TYPE);
@@ -1069,9 +1146,13 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
     this.app.workspace.revealLeaf(folha);
   }
   adicionarMenuNexus() {
-    this.observerMenu = new MutationObserver(() => this.tentarMenu());
+    this.observerMenu = new MutationObserver(() => {
+      this.tentarMenu();
+      this.tentarInjetarFormularioNexus();
+    });
     this.observerMenu.observe(document.body, { childList: true, subtree: true });
     this.tentarMenu();
+    this.tentarInjetarFormularioNexus();
   }
   tentarMenu() {
     const nav = document.querySelector(".nav-container");
@@ -1086,6 +1167,205 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
       this.ativar();
     }, true);
     nav.appendChild(item);
+  }
+  lerTransacoesNexus() {
+    const nh = this.app.plugins.plugins["nexus-hub"];
+    const lista = nh && nh.settings && nh.settings.transactions;
+    return Array.isArray(lista) ? lista : null;
+  }
+  resumoTx(tx) {
+    return {
+      amount: Number(tx.amount),
+      date: tx.date,
+      description: tx.description,
+      category: tx.category,
+      type: tx.type
+    };
+  }
+  iniciarSincroniaNexus() {
+    this.txSnapshot = /* @__PURE__ */ new Map();
+    this.pendenteNexus = null;
+    const atuais = this.lerTransacoesNexus();
+    if (atuais) {
+      atuais.forEach((tx) => this.txSnapshot.set(String(tx.id), this.resumoTx(tx)));
+    }
+    this.registerInterval(window.setInterval(() => this.sincronizarTransacoes(), 3e3));
+  }
+  consumirPendenteNexus(tx) {
+    const pend = this.pendenteNexus;
+    if (!pend) return null;
+    if (Date.now() - pend.quando > 12e4) {
+      this.pendenteNexus = null;
+      return null;
+    }
+    const descOk = !pend.description || String(tx.description || "").trim() === pend.description;
+    const valorOk = pend.rawQty == null || Math.abs(Number(tx.amount) - pend.rawQty) < 0.01;
+    if (descOk && valorOk) {
+      this.pendenteNexus = null;
+      return pend;
+    }
+    return null;
+  }
+  precoBrlAtual() {
+    const p = this.dados.precos;
+    if (p && Number(p.BRL) > 0) return Number(p.BRL);
+    const hist = this.dados.historico || [];
+    const ult = hist[hist.length - 1];
+    if (ult && Number(ult.BRL) > 0) return Number(ult.BRL);
+    const am = this.dados.amostras || [];
+    const ua = am[am.length - 1];
+    return ua && Number(ua.BRL) > 0 ? Number(ua.BRL) : null;
+  }
+  async sincronizarTransacoes() {
+    if (this.sincronizando) return;
+    this.sincronizando = true;
+    try {
+      await this.sincronizarTransacoesInterno();
+    } finally {
+      this.sincronizando = false;
+    }
+  }
+  async sincronizarTransacoesInterno() {
+    const atuais = this.lerTransacoesNexus();
+    if (!atuais || !this.txSnapshot) return;
+    let mudou = false;
+    const idsAtuais = atuais.map((tx) => String(tx.id));
+    const idsSet = new Set(idsAtuais);
+    const removidas = (this.dados.operacoes || []).filter((op) => op.txId && !idsSet.has(String(op.txId)));
+    removidas.forEach((op) => {
+      if (op.tipo === "recebimento") {
+        this.dados.btc = Math.max(Number(this.dados.btc || 0) - Number(op.btc || 0), 0);
+      } else if (op.tipo === "saida") {
+        this.dados.btc = Number(this.dados.btc || 0) + Number(op.btc || 0);
+      }
+    });
+    const antesOps = (this.dados.operacoes || []).length;
+    this.dados.operacoes = core.removerOperacoesExcluidas(this.dados.operacoes || [], idsAtuais);
+    if (this.dados.operacoes.length !== antesOps) {
+      mudou = true;
+      new Notice("Movimento de Bitcoin removido (transa\xE7\xE3o exclu\xEDda no Nexus Hub).");
+    }
+    for (const tx of atuais) {
+      const id = String(tx.id);
+      const antes = this.txSnapshot.get(id);
+      if (!antes) {
+        const pend = this.consumirPendenteNexus(tx);
+        if (pend) {
+          const precoBrl = this.precoBrlAtual();
+          const op = precoBrl ? core.operacaoDeMovimento(tx, pend.btc, precoBrl) : null;
+          if (op && !this.dados.operacoes.some((o) => o.txId === op.txId)) {
+            this.dados.operacoes.push(op);
+            mudou = true;
+            let aviso = "";
+            if (op.tipo === "recebimento") {
+              this.dados.btc = Number(this.dados.btc || 0) + op.btc;
+            } else {
+              const saldoAntes = Number(this.dados.btc || 0);
+              this.dados.btc = Math.max(saldoAntes - op.btc, 0);
+              if (saldoAntes < op.btc) aviso = " Saldo zerado (sa\xEDda maior que o saldo).";
+            }
+            const equiv = op.btc * precoBrl;
+            const nh = this.app.plugins.plugins["nexus-hub"];
+            const alvo = nh && nh.settings && nh.settings.transactions.find((x) => String(x.id) === id);
+            if (alvo) {
+              alvo.amount = equiv;
+              tx.amount = equiv;
+              if (nh.saveSettings) await nh.saveSettings();
+            }
+            new Notice((op.tipo === "recebimento" ? "Recebimento" : "Sa\xEDda") + " em Bitcoin registrado: " + (op.tipo === "recebimento" ? "+" : "\u2212") + core.fmtBtc(op.btc) + " BTC no saldo." + aviso);
+          } else if (!precoBrl) {
+            new Notice("Movimento em Bitcoin n\xE3o registrado: sem cota\xE7\xE3o em BRL no momento.");
+          }
+        }
+        this.txSnapshot.set(id, this.resumoTx(tx));
+      } else {
+        const idx = this.dados.operacoes.findIndex((o) => o.txId === id);
+        if (idx > -1 && (antes.amount !== Number(tx.amount) || antes.date !== tx.date)) {
+          this.dados.operacoes[idx] = core.sincronizarOperacao(this.dados.operacoes[idx], tx);
+          mudou = true;
+        }
+        this.txSnapshot.set(id, this.resumoTx(tx));
+      }
+    }
+    [...this.txSnapshot.keys()].forEach((id) => {
+      if (!idsSet.has(id)) this.txSnapshot.delete(id);
+    });
+    if (mudou) {
+      this.dados.operacoes = this.dados.operacoes.slice(-120);
+      await this.salvar();
+      this.atualizarViews();
+    }
+  }
+  tentarInjetarFormularioNexus() {
+    const modais = document.querySelectorAll(".modal-container .modal");
+    modais.forEach((modalRoot) => {
+      const form = modalRoot.querySelector(".transaction-form-container");
+      if (!form || modalRoot.querySelector('[data-nxbtc="form-btc"]')) return;
+      const botoes = [].slice.call(modalRoot.querySelectorAll("button"));
+      const salvar = botoes.find((b) => b.textContent.trim() === "Adicionar Transa\xE7\xE3o");
+      if (!salvar) return;
+      const inj = document.createElement("div");
+      inj.className = "nxbtc-injecao-transacao";
+      inj.setAttribute("data-nxbtc", "form-btc");
+      inj.dataset.unidade = "BTC";
+      inj.innerHTML = '<label class="nxbtc-check"><input type="checkbox" data-campo="marcar"> \xC9 transa\xE7\xE3o em Bitcoin (o Valor acima ser\xE1 lido em BTC/SATS)</label><div class="nxbtc-toggle"><button type="button" data-u="BTC" class="ativo">BTC</button><button type="button" data-u="SATS">SATS</button></div><div class="nxbtc-dica" data-campo="dica"></div>';
+      const rodape = form.querySelector(".modal-footer");
+      if (rodape) form.insertBefore(inj, rodape);
+      else form.appendChild(inj);
+      const checkbox = inj.querySelector('[data-campo="marcar"]');
+      const dica = inj.querySelector('[data-campo="dica"]');
+      const btns = [].slice.call(inj.querySelectorAll("[data-u]"));
+      const atualizar = () => {
+        const u = inj.dataset.unidade;
+        btns.forEach((b) => b.classList.toggle("ativo", b.getAttribute("data-u") === u));
+        dica.textContent = checkbox.checked ? "O campo Valor ser\xE1 lido em " + u + ". Receita soma no saldo Bitcoin; Despesa diminui." : "Marque para lan\xE7ar esta transa\xE7\xE3o em BTC/SATS e movimentar o saldo Bitcoin.";
+      };
+      btns.forEach((b) => b.addEventListener("click", () => {
+        inj.dataset.unidade = b.getAttribute("data-u");
+        atualizar();
+      }));
+      checkbox.addEventListener("change", atualizar);
+      atualizar();
+      if (!modalRoot.dataset.nxbtcHook) {
+        modalRoot.dataset.nxbtcHook = "1";
+        modalRoot.addEventListener("click", (ev) => {
+          const btn = ev.target.closest && ev.target.closest("button");
+          if (!btn || btn.textContent.trim() !== "Adicionar Transa\xE7\xE3o") return;
+          this.capturarPendenteNexus(modalRoot);
+        }, true);
+      }
+    });
+  }
+  capturarPendenteNexus(modalRoot) {
+    const inj = modalRoot.querySelector('[data-nxbtc="form-btc"]');
+    if (!inj) return;
+    const checkbox = inj.querySelector('[data-campo="marcar"]');
+    if (!checkbox || !checkbox.checked) {
+      this.pendenteNexus = null;
+      return;
+    }
+    const form = modalRoot.querySelector(".transaction-form-container");
+    const campos = form ? [].slice.call(form.querySelectorAll("input,select")).filter((n) => !inj.contains(n)) : [];
+    const textos = campos.filter((n) => n.tagName === "INPUT" && (n.type === "text" || n.type === ""));
+    const desc = (textos[0] && textos[0].value || "").trim();
+    let valorRaw = "";
+    const porPlaceholder = campos.find((n) => n.getAttribute && /valor/i.test(n.getAttribute("placeholder") || ""));
+    if (porPlaceholder) valorRaw = porPlaceholder.value;
+    else if (textos[1]) valorRaw = textos[1].value;
+    const limpo = String(valorRaw || "").replace(/[^\d.,-]/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", ".");
+    const rawQty = parseFloat(limpo);
+    const unidade = inj.dataset.unidade || "BTC";
+    const btc = core.paraBtc(rawQty, unidade);
+    if (!(btc > 0)) {
+      new Notice("Informe o valor em " + unidade + " para movimentar o saldo Bitcoin.");
+      return;
+    }
+    this.pendenteNexus = {
+      quando: Date.now(),
+      btc,
+      rawQty: isFinite(rawQty) ? rawQty : null,
+      description: desc || null
+    };
   }
   injetarEstilo() {
     let s = document.getElementById("nxbtc-style");
