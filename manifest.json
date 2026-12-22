@@ -1,7 +1,7 @@
 {
   "id": "nexus-bitcoin",
   "name": "Bitcoin — Nexus Hub",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "minAppVersion": "1.5.0",
   "description": "Dashboard Bitcoin no Nexus Hub: saldo BTC/SATS, BRL/USD/EUR/CHF/PYG, acompanhamento, projeção, evolução, alertas, lançamentos em BTC/SATS pelo Nexus Hub e carteira watch-only por chave pública (xpub/ypub/zpub).",
   "author": "Oodeus",
