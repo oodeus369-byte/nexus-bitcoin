@@ -303,6 +303,29 @@ var require_core = __commonJS({
           precoUnit: preco
         };
       }
+      function ajustarTipoMovimento(op, txType, saldoAtual) {
+        var saldo = Number(saldoAtual || 0);
+        var qtd = Number(op && op.btc || 0);
+        var esperado = txType === "income" ? "recebimento" : txType === "expense" ? "saida" : null;
+        if (!op || !esperado || op.tipo !== "recebimento" && op.tipo !== "saida" || op.tipo === esperado) {
+          return { op, saldo, ajustou: false };
+        }
+        saldo = esperado === "recebimento" ? saldo + 2 * qtd : Math.max(saldo - 2 * qtd, 0);
+        saldo = Math.round(saldo * 1e8) / 1e8;
+        return {
+          op: {
+            id: op.id,
+            txId: op.txId,
+            tipo: esperado,
+            data: op.data,
+            btc: Number(op.btc),
+            moeda: op.moeda,
+            precoUnit: Number(op.precoUnit)
+          },
+          saldo,
+          ajustou: true
+        };
+      }
       function precisaAtualizar(atualizadoEm, agora, ttl) {
         if (!atualizadoEm) return true;
         var t = Date.parse(atualizadoEm);
@@ -342,6 +365,7 @@ var require_core = __commonJS({
         removerOperacoesExcluidas,
         sincronizarOperacao,
         operacaoDeMovimento,
+        ajustarTipoMovimento,
         urlPrecos
       };
       global.NexusBtcCore = api;
@@ -1280,9 +1304,22 @@ module.exports = class NexusBitcoinPlugin extends Plugin {
         this.txSnapshot.set(id, this.resumoTx(tx));
       } else {
         const idx = this.dados.operacoes.findIndex((o) => o.txId === id);
-        if (idx > -1 && (antes.amount !== Number(tx.amount) || antes.date !== tx.date)) {
-          this.dados.operacoes[idx] = core.sincronizarOperacao(this.dados.operacoes[idx], tx);
-          mudou = true;
+        if (idx > -1) {
+          const r = core.ajustarTipoMovimento(
+            this.dados.operacoes[idx],
+            tx.type,
+            this.dados.btc
+          );
+          if (r.ajustou) {
+            this.dados.operacoes[idx] = r.op;
+            this.dados.btc = r.saldo;
+            mudou = true;
+            new Notice("Tipo corrigido no Nexus Hub: lan\xE7amento virou " + (r.op.tipo === "recebimento" ? "Recebimento" : "Sa\xEDda") + " no Nexus Bitcoin (saldo ajustado).");
+          }
+          if (antes.amount !== Number(tx.amount) || antes.date !== tx.date) {
+            this.dados.operacoes[idx] = core.sincronizarOperacao(this.dados.operacoes[idx], tx);
+            mudou = true;
+          }
         }
         this.txSnapshot.set(id, this.resumoTx(tx));
       }
